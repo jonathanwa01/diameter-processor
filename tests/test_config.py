@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from config import load_config
+from src.config import load_config
 
 VALID_CONFIG = """\
 mqtt:

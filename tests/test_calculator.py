@@ -3,7 +3,7 @@ import unittest
 
 import numpy as np
 
-from calculator import (
+from src.calculator import (
     FRAME_LENGTH,
     FRAME_MAGIC,
     HEADER,
