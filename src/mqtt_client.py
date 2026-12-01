@@ -55,6 +55,13 @@ def run_mqtt(config: AppConfig) -> None:
                 logger.warning("Received message with wrong format from %s: %s", message.topic, e)
                 return
 
+            logger.info(
+                "Received %s bytes from %s, calculated diameter: %.2f pixels",
+                len(message.payload),
+                message.topic,
+                diameter_pixels,
+            )
+            
             diameter_mm = calculate_diameter_mm(
                 diameter_pixels, config.measurement.mm_per_pixel
             )

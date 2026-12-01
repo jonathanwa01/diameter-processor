@@ -91,10 +91,13 @@ def calculate_diameter_pixels(raw_payload: bytes | bytearray) -> float:
             f"TCD2 frame contains an ADC code greater than {ADC_MAX}."
         )
     logger.debug("Decoded %d outputs from TCD2 frame.", outputs.size)
+    
     pixels = outputs[PIXEL_START : PIXEL_START + PIXEL_COUNT]
     logger.debug("Extracted %d pixels from TCD2 frame.", pixels.size)
+    
     split = _otsu_threshold(pixels)
     logger.debug("Computed Otsu threshold: %d", split)
+
     bright_pixels = pixels[pixels <= split]
     shadow_pixels = pixels[pixels > split]
     if bright_pixels.size == 0 or shadow_pixels.size == 0:
