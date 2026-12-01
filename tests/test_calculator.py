@@ -1,12 +1,13 @@
 import struct
 import unittest
 
+import numpy as np
+
 from calculator import (
     FRAME_LENGTH,
     FRAME_MAGIC,
     HEADER,
     OUTPUT_COUNT,
-    OUTPUTS,
     PIXEL_COUNT,
     PIXEL_START,
     calculate_diameter_mm,
@@ -20,14 +21,14 @@ def make_frame(
     background: int = 1800,
     shadow: int = 3600,
 ) -> bytes:
-    outputs = [background] * OUTPUT_COUNT
-    outputs[16:29] = [3690] * 13
-    pixels = [background] * PIXEL_COUNT
+    outputs = np.full(OUTPUT_COUNT, background, dtype="<u2")
+    outputs[16:29] = 3690
+    pixels = np.full(PIXEL_COUNT, background, dtype="<u2")
     for start, end in shadow_runs:
-        pixels[start : end + 1] = [shadow] * (end - start + 1)
+        pixels[start : end + 1] = shadow
     outputs[PIXEL_START : PIXEL_START + PIXEL_COUNT] = pixels
-    header = HEADER.pack(1, 0, 0, 0, 0, 1, 100, OUTPUT_COUNT)
-    return FRAME_MAGIC + header + OUTPUTS.pack(*outputs)
+    header = HEADER.pack(3, 0, 0, 0, 0, 1, 100, OUTPUT_COUNT)
+    return FRAME_MAGIC + header + outputs.tobytes()
 
 
 class CalculateDiameterTests(unittest.TestCase):
@@ -38,15 +39,15 @@ class CalculateDiameterTests(unittest.TestCase):
         self.assertAlmostEqual(calculate_diameter_pixels(frame), 100.0)
 
     def test_interpolates_edges_between_pixels(self):
-        pixels = [1800] * PIXEL_COUNT
+        pixels = np.full(PIXEL_COUNT, 1800, dtype="<u2")
         pixels[100] = 2600
-        pixels[101:200] = [3600] * 99
+        pixels[101:200] = 3600
         pixels[200] = 2600
-        outputs = [1800] * OUTPUT_COUNT
-        outputs[16:29] = [3690] * 13
+        outputs = np.full(OUTPUT_COUNT, 1800, dtype="<u2")
+        outputs[16:29] = 3690
         outputs[PIXEL_START : PIXEL_START + PIXEL_COUNT] = pixels
-        header = HEADER.pack(1, 0, 0, 0, 0, 1, 100, OUTPUT_COUNT)
-        frame = FRAME_MAGIC + header + OUTPUTS.pack(*outputs)
+        header = HEADER.pack(3, 0, 0, 0, 0, 1, 100, OUTPUT_COUNT)
+        frame = FRAME_MAGIC + header + outputs.tobytes()
 
         self.assertAlmostEqual(calculate_diameter_pixels(frame), 99.8)
 
@@ -73,12 +74,15 @@ class CalculateDiameterTests(unittest.TestCase):
             calculate_diameter_pixels(bytes(frame))
 
     def test_rejects_adc_codes_outside_12_bit_range(self):
-        outputs = list(
-            OUTPUTS.unpack_from(make_frame(), len(FRAME_MAGIC) + HEADER.size)
-        )
+        outputs = np.frombuffer(
+            make_frame(),
+            dtype="<u2",
+            count=OUTPUT_COUNT,
+            offset=len(FRAME_MAGIC) + HEADER.size,
+        ).copy()
         outputs[PIXEL_START] = 4096
-        header = HEADER.pack(1, 0, 0, 0, 0, 1, 100, OUTPUT_COUNT)
-        frame = FRAME_MAGIC + header + OUTPUTS.pack(*outputs)
+        header = HEADER.pack(3, 0, 0, 0, 0, 1, 100, OUTPUT_COUNT)
+        frame = FRAME_MAGIC + header + outputs.tobytes()
 
         with self.assertRaisesRegex(ValueError, "greater than 4095"):
             calculate_diameter_pixels(frame)
