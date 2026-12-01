@@ -44,7 +44,16 @@ def run_mqtt(config: AppConfig) -> None:
         message: mqtt.MQTTMessage,
     ) -> None:
         try:
-            diameter_pixels = calculate_diameter_pixels(message.payload)
+            try:
+                diameter_pixels = calculate_diameter_pixels(message.payload)
+            except ValueError as e:
+                logger.warning(
+                    "Failed to calculate diameter from MQTT message from %s: %s",
+                    message.topic,
+                    e,
+                )
+                return
+
             diameter_mm = calculate_diameter_mm(
                 diameter_pixels, config.measurement.mm_per_pixel
             )

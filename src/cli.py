@@ -17,11 +17,19 @@ def main(argv: Sequence[str] | None = None) -> None:
         default=Path("config/config.example.yaml"),
         help="Path to the YAML configuration file.",
     )
+    parser.add_argument("--verbose", action="store_true", help="Enable debug logging.")
     args = parser.parse_args(argv)
+
     print(f"Using configuration file: {args.config}")
-    logging.basicConfig(
-        level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s"
-    )
+
+    if args.verbose:
+        logging.basicConfig(
+            level=logging.DEBUG, format="%(asctime)s %(levelname)s %(message)s"
+        )
+    else:
+        logging.basicConfig(
+            level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s"
+        )
     config = load_config(args.config)
     try:
         run_mqtt(config)

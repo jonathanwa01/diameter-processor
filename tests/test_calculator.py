@@ -7,9 +7,11 @@ from src.calculator import (
     FRAME_LENGTH,
     FRAME_MAGIC,
     HEADER,
+    MeasurementError,
     OUTPUT_COUNT,
     PIXEL_COUNT,
     PIXEL_START,
+    WrongFormatError,
     calculate_diameter_mm,
     calculate_diameter_pixels,
 )
@@ -55,13 +57,13 @@ class CalculateDiameterTests(unittest.TestCase):
         self.assertAlmostEqual(calculate_diameter_mm(100, 0.01), 1.0)
 
     def test_rejects_wrong_frame_length(self):
-        with self.assertRaisesRegex(ValueError, "must be 7422 bytes"):
+        with self.assertRaisesRegex(WrongFormatError, "must be 7422 bytes"):
             calculate_diameter_pixels(b"short")
 
     def test_rejects_wrong_magic(self):
         frame = b"BAD!" + make_frame()[len(FRAME_MAGIC) :]
 
-        with self.assertRaisesRegex(ValueError, "invalid magic"):
+        with self.assertRaisesRegex(WrongFormatError, "invalid magic"):
             calculate_diameter_pixels(frame)
 
     def test_rejects_incorrect_output_count(self):
@@ -70,7 +72,7 @@ class CalculateDiameterTests(unittest.TestCase):
             "<H", frame, len(FRAME_MAGIC) + HEADER.size - 2, OUTPUT_COUNT - 1
         )
 
-        with self.assertRaisesRegex(ValueError, "must contain 3694 outputs"):
+        with self.assertRaisesRegex(WrongFormatError, "must contain 3694 outputs"):
             calculate_diameter_pixels(bytes(frame))
 
     def test_rejects_adc_codes_outside_12_bit_range(self):
@@ -84,33 +86,33 @@ class CalculateDiameterTests(unittest.TestCase):
         header = HEADER.pack(3, 0, 0, 0, 0, 1, 100, OUTPUT_COUNT)
         frame = FRAME_MAGIC + header + outputs.tobytes()
 
-        with self.assertRaisesRegex(ValueError, "greater than 4095"):
+        with self.assertRaisesRegex(WrongFormatError, "greater than 4095"):
             calculate_diameter_pixels(frame)
 
     def test_rejects_frame_without_shadow_contrast(self):
         frame = make_frame(shadow_runs=(), background=1800, shadow=1800)
 
-        with self.assertRaisesRegex(ValueError, "separable bright and shadow"):
+        with self.assertRaisesRegex(MeasurementError, "separable bright and shadow"):
             calculate_diameter_pixels(frame)
 
     def test_rejects_multiple_shadow_regions(self):
         frame = make_frame(shadow_runs=((100, 199), (500, 599)))
 
-        with self.assertRaisesRegex(ValueError, "exactly one contiguous"):
+        with self.assertRaisesRegex(MeasurementError, "exactly one contiguous"):
             calculate_diameter_pixels(frame)
 
     def test_rejects_shadow_clipped_at_sensor_edge(self):
         frame = make_frame(shadow_runs=((0, 99),))
 
-        with self.assertRaisesRegex(ValueError, "clipped"):
+        with self.assertRaisesRegex(MeasurementError, "clipped"):
             calculate_diameter_pixels(frame)
 
     def test_requires_positive_calibration(self):
-        with self.assertRaisesRegex(ValueError, "greater than zero"):
+        with self.assertRaisesRegex(MeasurementError, "greater than zero"):
             calculate_diameter_mm(100, 0)
 
     def test_rejects_invalid_pixel_diameter(self):
-        with self.assertRaisesRegex(ValueError, "diameter_pixels"):
+        with self.assertRaisesRegex(MeasurementError, "diameter_pixels"):
             calculate_diameter_mm(0, 0.01)
 
 
