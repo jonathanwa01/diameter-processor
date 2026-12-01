@@ -4,6 +4,8 @@ import struct
 import numpy as np
 from numpy.typing import NDArray
 
+from src.errors import MeasurementError, WrongFormatError
+
 FRAME_MAGIC = b"TCD2"
 OUTPUT_COUNT = 3694
 PIXEL_START = 32
@@ -15,14 +17,6 @@ FRAME_DATA_OFFSET = len(FRAME_MAGIC) + HEADER.size
 FRAME_LENGTH = FRAME_DATA_OFFSET + OUTPUTS.size
 
 logger = logging.getLogger(__name__)
-
-
-class WrongFormatError(ValueError):
-    """Raised when a sensor frame does not match the expected format."""
-
-
-class MeasurementError(ValueError):
-    """Raised when a valid measurement cannot be calculated."""
 
 
 def _otsu_threshold(pixels: NDArray[np.uint16]) -> int:

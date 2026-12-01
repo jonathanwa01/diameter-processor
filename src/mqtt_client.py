@@ -5,6 +5,8 @@ from paho.mqtt.enums import CallbackAPIVersion
 from paho.mqtt.properties import Properties
 from paho.mqtt.reasoncodes import ReasonCode
 
+from src.errors import MeasurementError, WrongFormatError
+
 from .calculator import calculate_diameter_mm, calculate_diameter_pixels
 from .config import AppConfig
 
@@ -46,12 +48,11 @@ def run_mqtt(config: AppConfig) -> None:
         try:
             try:
                 diameter_pixels = calculate_diameter_pixels(message.payload)
-            except ValueError as e:
-                logger.warning(
-                    "Failed to calculate diameter from MQTT message from %s: %s",
-                    message.topic,
-                    e,
-                )
+            except MeasurementError as e:
+                logger.warning("Failed to calculate diameter for message from %s: %s", message.topic, e)
+                return
+            except WrongFormatError as e:
+                logger.warning("Received message with wrong format from %s: %s", message.topic, e)
                 return
 
             diameter_mm = calculate_diameter_mm(

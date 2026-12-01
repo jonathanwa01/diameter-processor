@@ -7,14 +7,13 @@ from src.calculator import (
     FRAME_LENGTH,
     FRAME_MAGIC,
     HEADER,
-    MeasurementError,
     OUTPUT_COUNT,
     PIXEL_COUNT,
     PIXEL_START,
-    WrongFormatError,
     calculate_diameter_mm,
     calculate_diameter_pixels,
 )
+from src.errors import MeasurementError, WrongFormatError
 
 
 def make_frame(
