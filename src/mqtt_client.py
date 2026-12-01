@@ -8,8 +8,7 @@ if TYPE_CHECKING:
     from paho.mqtt.properties import Properties
     from paho.mqtt.reasoncodes import ReasonCode
 
-from calculator import calculate_diameter_mm, calculate_diameter_pixels
-
+from .calculator import calculate_diameter_mm, calculate_diameter_pixels
 from .config import AppConfig
 
 logger = logging.getLogger(__name__)
@@ -34,7 +33,7 @@ def run_mqtt(config: AppConfig) -> None:
         if reason_code.is_failure:
             logger.error("MQTT connection failed: %s", reason_code)
             return
-        result, message_id = client.subscribe(config.topics.input, qos=1)
+        result, message_id = client.subscribe(config.topics.input, qos=0)
         if result != mqtt.MQTT_ERR_SUCCESS:
             logger.error(
                 "Could not subscribe to topic %s (code %s)", config.topics.input, result
@@ -51,6 +50,12 @@ def run_mqtt(config: AppConfig) -> None:
             diameter_pixels = calculate_diameter_pixels(message.payload)
             diameter_mm = calculate_diameter_mm(
                 diameter_pixels, config.measurement.mm_per_pixel
+            )
+            logger.info(
+                "Received %s bytes from %s, calculated diameter: %.2f mm",
+                len(message.payload),
+                message.topic,
+                diameter_mm,
             )
             info = client.publish(config.topics.output, diameter_mm, qos=1)
             if info.rc != mqtt.MQTT_ERR_SUCCESS:

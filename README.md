@@ -62,13 +62,13 @@ This project is a university prototype designed for a private local Ethernet net
 
 ## Run with Docker Compose
 
-Start the diameter processor and its local Mosquitto broker with:
+When the optical-diameter producer Compose project is already running, start the processor on the producer's broker network with:
 
 ```shell
 docker compose up --build
 ```
 
-The broker is available on `localhost:1883`. The sensor publishes frames to `optical-diameter/frame`; the processor publishes an ASCII decimal diameter in millimeters to `sensors/diameter`. The included broker configuration allows anonymous connections and is intended only for local development; use an appropriately secured broker in production. If the broker requires credentials, export `MQTT_USERNAME` and `MQTT_PASSWORD` before starting Compose.
+The producer broker is available to the processor as `mosquitto:1883` on the external `optical-diameter_default` network. The sensor publishes frames to `optical-diameter/frame`; the processor publishes an ASCII decimal diameter in millimeters to `sensors/diameter`. Both Compose projects must use the default network name from their project directories. If the broker requires credentials, export `MQTT_USERNAME` and `MQTT_PASSWORD` before starting Compose.
 
 ## Frame decoding and measurement
 
