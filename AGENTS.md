@@ -94,9 +94,14 @@ This is an MQTT subscriber/publisher scaffold, NOT a validated diameter-measurem
 
     src/mqtt_client.py receives bytes, calls an injected transform, and publishes the returned bytes.
 
-    src/calculator.py defines calculate_diameter(raw_payload: bytes) -> bytes.
+    src/calculator.py defines calculate_diameter_pixels(raw_payload) -> float to
+    extract the shadow width in pixels and calculate_diameter_mm(diameter_pixels,
+    mm_per_pixel) -> float to convert it to millimeters.
 
-    The calculation currently ignores its input and always returns b"0.0". This is a placeholder, not a real measurement, calibration, or safe invalid-value convention.
+    The pixel calculation validates and decodes a TCD2 frame, detects one contiguous
+    shadow, and interpolates its edges. The separate millimeter calculation applies
+    the configured object-plane scale. This algorithm still requires validation
+    against reference measurements before being relied on.
 
     MQTT subscription and publication use QoS 1 in the inspected client.
 

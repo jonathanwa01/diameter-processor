@@ -72,6 +72,6 @@ The broker is available on `localhost:1883`. The sensor publishes frames to `opt
 
 ## Frame decoding and measurement
 
-The processor validates the producer's 7422-byte `TCD2` frame, reads the little-endian output count and ADC samples, and uses active pixels S1–S3648 (outputs 32–3679). It estimates the bright-background and darker-shadow levels, sets the edge threshold halfway between them, interpolates the two threshold crossings, and multiplies their pixel separation by `measurement.mm_per_pixel`. The method assumes one contiguous darker filament shadow in the frame.
+The processor validates the producer's 7422-byte `TCD2` frame, reads the little-endian output count and ADC samples, and uses active pixels S1–S3648 (outputs 32–3679). It estimates the bright-background and darker-shadow levels, sets the edge threshold halfway between them, and interpolates the two threshold crossings to calculate a shadow width in pixels. A separate conversion applies `measurement.mm_per_pixel` to produce the diameter in millimeters. The method assumes one contiguous darker filament shadow in the frame.
 
 Malformed frames, missing contrast, multiple shadows, and shadows clipped by the sensor edge are logged and not published. This is an initial measurement method; validate it against recorded sensor frames and reference diameters before relying on its measurements. The firmware repository supplies the frame protocol but does not provide a diameter algorithm or optical calibration.

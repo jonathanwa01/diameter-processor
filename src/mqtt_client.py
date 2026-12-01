@@ -8,7 +8,7 @@ if TYPE_CHECKING:
     from paho.mqtt.properties import Properties
     from paho.mqtt.reasoncodes import ReasonCode
 
-from calculator import calculate_diameter
+from calculator import calculate_diameter_mm, calculate_diameter_pixels
 
 from .config import AppConfig
 
@@ -48,10 +48,11 @@ def run_mqtt(config: AppConfig) -> None:
         message: mqtt.MQTTMessage,
     ) -> None:
         try:
-            diameter = calculate_diameter(
-                message.payload, config.measurement.mm_per_pixel
+            diameter_pixels = calculate_diameter_pixels(message.payload)
+            diameter_mm = calculate_diameter_mm(
+                diameter_pixels, config.measurement.mm_per_pixel
             )
-            info = client.publish(config.topics.output, diameter, qos=1)
+            info = client.publish(config.topics.output, diameter_mm, qos=1)
             if info.rc != mqtt.MQTT_ERR_SUCCESS:
                 raise RuntimeError(f"MQTT publish failed with code {info.rc}.")
         except Exception:

@@ -1,5 +1,7 @@
-import math
 import struct
+
+import numpy as np
+from numpy.typing import NDArray
 
 FRAME_MAGIC = b"TCD2"
 OUTPUT_COUNT = 3694
@@ -12,51 +14,41 @@ FRAME_DATA_OFFSET = len(FRAME_MAGIC) + HEADER.size
 FRAME_LENGTH = FRAME_DATA_OFFSET + OUTPUTS.size
 
 
-def _median(values: list[int]) -> float:
-    middle = len(values) // 2
-    if len(values) % 2:
-        return float(values[middle])
-    return (values[middle - 1] + values[middle]) / 2
-
-
-def _otsu_threshold(pixels: tuple[int, ...]) -> int:
+def _otsu_threshold(pixels: NDArray[np.uint16]) -> int:
     """
     Compute the Otsu threshold for a histogram of pixel values.
     This threshold separates bright and shadow pixels by maximizing the
     between-class variance.
     """
-    histogram = [0] * (ADC_MAX + 1)
-    for code in pixels:
-        histogram[code] += 1
-
-    total = len(pixels)
-    total_sum = sum(level * count for level, count in enumerate(histogram))
-    background_count = 0
-    background_sum = 0
-    best_threshold: int | None = None
-    best_variance = -1.0
-
-    for threshold, count in enumerate(histogram):
-        background_count += count
-        background_sum += threshold * count
-        foreground_count = total - background_count
-        if background_count == 0 or foreground_count == 0:
-            continue
-
-        background_mean = background_sum / background_count
-        foreground_mean = (total_sum - background_sum) / foreground_count
-        variance = (
-            background_count
-            * foreground_count
-            * (background_mean - foreground_mean) ** 2
-        )
-        if variance > best_variance:
-            best_variance = variance
-            best_threshold = threshold
-
-    if best_threshold is None:
+    histogram = np.bincount(pixels, minlength=ADC_MAX + 1).astype(np.float64)
+    levels = np.arange(ADC_MAX + 1, dtype=np.float64)
+    background_count = np.cumsum(histogram)
+    background_sum = np.cumsum(histogram * levels)
+    foreground_count = pixels.size - background_count
+    valid_thresholds = (background_count > 0) & (foreground_count > 0)
+    if not np.any(valid_thresholds):
         raise ValueError("Frame has no separable bright and shadow pixel levels.")
-    return best_threshold
+
+    total_sum = background_sum[-1]
+    background_mean = np.divide(
+        background_sum,
+        background_count,
+        out=np.zeros_like(background_sum),
+        where=background_count > 0,
+    )
+    foreground_mean = np.divide(
+        total_sum - background_sum,
+        foreground_count,
+        out=np.zeros_like(foreground_count),
+        where=foreground_count > 0,
+    )
+    variance = (
+        background_count
+        * foreground_count
+        * np.square(background_mean - foreground_mean)
+    )
+    variance[~valid_thresholds] = -1
+    return int(np.argmax(variance))
 
 
 def _edge_position(
@@ -72,18 +64,8 @@ def _edge_position(
     return x0 + (threshold - code0) / (code1 - code0) * (x1 - x0)
 
 
-def calculate_diameter(raw_payload: bytes | bytearray, mm_per_pixel: float) -> float:
-    """Decode one TCD2 frame and return its calibrated shadow width in mm."""
-    if (
-        isinstance(mm_per_pixel, bool)
-        or not isinstance(mm_per_pixel, (int, float))
-        or not math.isfinite(mm_per_pixel)
-        or mm_per_pixel <= 0
-    ):
-        raise ValueError(
-            "'measurement.mm_per_pixel' must be a finite value greater than zero."
-        )
-
+def calculate_diameter_pixels(raw_payload: bytes | bytearray) -> float:
+    """Decode one TCD2 frame and return its shadow width in pixels."""
     if len(raw_payload) != FRAME_LENGTH:
         raise ValueError(f"TCD2 frame must be {FRAME_LENGTH} bytes.")
     if not raw_payload.startswith(FRAME_MAGIC):
@@ -93,62 +75,76 @@ def calculate_diameter(raw_payload: bytes | bytearray, mm_per_pixel: float) -> f
     if output_count != OUTPUT_COUNT:
         raise ValueError(f"TCD2 frame must contain {OUTPUT_COUNT} outputs.")
 
-    outputs = OUTPUTS.unpack_from(raw_payload, FRAME_DATA_OFFSET)
-    if any(code > ADC_MAX for code in outputs):
+    outputs = np.frombuffer(
+        raw_payload,
+        dtype="<u2",
+        count=OUTPUT_COUNT,
+        offset=FRAME_DATA_OFFSET,
+    )
+    if np.any(outputs > ADC_MAX):
         raise ValueError(f"TCD2 frame contains an ADC code greater than {ADC_MAX}.")
 
     pixels = outputs[PIXEL_START : PIXEL_START + PIXEL_COUNT]
     split = _otsu_threshold(pixels)
-    bright_pixels = sorted(code for code in pixels if code <= split)
-    shadow_pixels = sorted(code for code in pixels if code > split)
-    if not bright_pixels or not shadow_pixels:
+    bright_pixels = pixels[pixels <= split]
+    shadow_pixels = pixels[pixels > split]
+    if bright_pixels.size == 0 or shadow_pixels.size == 0:
         raise ValueError("Frame has no separable bright and shadow pixel levels.")
 
-    bright_level = _median(bright_pixels)
-    shadow_level = _median(shadow_pixels)
+    bright_level = float(np.median(bright_pixels))
+    shadow_level = float(np.median(shadow_pixels))
     if shadow_level <= bright_level:
         raise ValueError("Frame does not contain a darker filament shadow.")
     threshold = (bright_level + shadow_level) / 2
 
-    shadow_runs: list[tuple[int, int]] = []
-    run_start: int | None = None
-
-    # Find contiguous runs of pixels above the threshold (the shadow).
-    for index, code in enumerate(pixels):
-        if code >= threshold:
-            if run_start is None:
-                run_start = index
-        elif run_start is not None:
-            shadow_runs.append((run_start, index - 1))
-            run_start = None
-
-    # close the last run if it extends to the end of the pixel array
-    if run_start is not None:
-        shadow_runs.append((run_start, len(pixels) - 1))
-
-    if len(shadow_runs) != 1:
+    shadow_mask = pixels >= threshold
+    transitions = np.diff(np.pad(shadow_mask.astype(np.int8), (1, 1)))
+    starts = np.flatnonzero(transitions == 1)
+    ends = np.flatnonzero(transitions == -1) - 1
+    if starts.size != 1:
         raise ValueError("Frame must contain exactly one contiguous filament shadow.")
 
-    start, end = shadow_runs[0]
-    if start == 0 or end == len(pixels) - 1:
+    start = int(starts[0])
+    end = int(ends[0])
+    if start == 0 or end == pixels.size - 1:
         raise ValueError("Filament shadow is clipped by the sensor edge.")
 
     left_edge = _edge_position(
         start - 1,
-        pixels[start - 1],
+        int(pixels[start - 1]),
         start,
-        pixels[start],
+        int(pixels[start]),
         threshold,
     )
     right_edge = _edge_position(
         end,
-        pixels[end],
+        int(pixels[end]),
         end + 1,
-        pixels[end + 1],
+        int(pixels[end + 1]),
         threshold,
     )
     width_pixels = right_edge - left_edge
-    if not math.isfinite(width_pixels) or width_pixels <= 0:
+    if not np.isfinite(width_pixels) or width_pixels <= 0:
         raise ValueError("Frame produced an invalid shadow width.")
 
-    return width_pixels * mm_per_pixel
+    return float(width_pixels)
+
+
+def calculate_diameter_mm(diameter_pixels: float, mm_per_pixel: float) -> float:
+    """Convert a pixel diameter to millimeters using the calibrated scale."""
+    if (
+        not isinstance(diameter_pixels, (int, float))
+        or not np.isfinite(diameter_pixels)
+        or diameter_pixels <= 0
+    ):
+        raise ValueError("'diameter_pixels' must be a finite value greater than zero.")
+    if (
+        not isinstance(mm_per_pixel, (int, float))
+        or not np.isfinite(mm_per_pixel)
+        or mm_per_pixel <= 0
+    ):
+        raise ValueError(
+            "'measurement.mm_per_pixel' must be a finite value greater than zero."
+        )
+
+    return diameter_pixels * mm_per_pixel
