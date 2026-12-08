@@ -19,6 +19,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import paho.mqtt.client as mqtt
 from matplotlib.widgets import TextBox
+from paho.mqtt.enums import CallbackAPIVersion
 from paho.mqtt.properties import Properties
 from paho.mqtt.reasoncodes import ReasonCode
 
@@ -100,7 +101,7 @@ def run_live(config: AppConfig, history_size: int) -> int:
     latest_stats: bytes | None = None
 
     client = mqtt.Client(
-        callback_api_version=mqtt.CallbackAPIVersion.VERSION2,
+        callback_api_version=CallbackAPIVersion.VERSION2,
         client_id=f"{config.mqtt.client_id}-plotter",
     )
     if config.mqtt.username is not None and config.mqtt.password is not None:
@@ -129,9 +130,9 @@ def run_live(config: AppConfig, history_size: int) -> int:
         nonlocal latest_stats
         with lock:
             if message.topic == config.topics.input:
-                incoming_frames.append(message.payload)
+                incoming_frames.append(bytes(message.payload))
             elif message.topic == LIVE_STATS_TOPIC:
-                latest_stats = message.payload
+                latest_stats = bytes(message.payload)
 
     client.on_connect = on_connect
     client.on_message = on_message
