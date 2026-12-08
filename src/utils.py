@@ -30,6 +30,62 @@ class PeakMeasurement:
     width_pixels: float
 
 
+@dataclass(frozen=True)
+class Tcd2Frame:
+    frames: int
+    unpublished: int
+    implausible: int
+    late: int
+    overruns: int
+    starts: int
+    exposure_us: int
+    pixels: NDArray[np.uint16]
+
+
+def decode_tcd2_frame(raw_payload: bytes | bytearray) -> Tcd2Frame:
+    """Validate and decode active pixels and metadata from one TCD2 frame."""
+    if len(raw_payload) != FRAME_LENGTH:
+        raise WrongFormatError(f"TCD2 frame must be {FRAME_LENGTH} bytes.")
+    if not raw_payload.startswith(FRAME_MAGIC):
+        raise WrongFormatError("TCD2 frame has an invalid magic header.")
+
+    values = HEADER.unpack_from(raw_payload, len(FRAME_MAGIC))
+    (
+        frames,
+        unpublished,
+        implausible,
+        late,
+        overruns,
+        starts,
+        exposure_us,
+        output_count,
+    ) = values
+    if output_count != OUTPUT_COUNT:
+        raise WrongFormatError(f"TCD2 frame must contain {OUTPUT_COUNT} outputs.")
+
+    outputs = np.frombuffer(
+        raw_payload,
+        dtype="<u2",
+        count=OUTPUT_COUNT,
+        offset=FRAME_DATA_OFFSET,
+    )
+    if np.any(outputs > ADC_MAX):
+        raise WrongFormatError(
+            f"TCD2 frame contains an ADC code greater than {ADC_MAX}."
+        )
+
+    return Tcd2Frame(
+        frames=frames,
+        unpublished=unpublished,
+        implausible=implausible,
+        late=late,
+        overruns=overruns,
+        starts=starts,
+        exposure_us=exposure_us,
+        pixels=outputs[PIXEL_START : PIXEL_START + PIXEL_COUNT],
+    )
+
+
 def _otsu_threshold(pixels: NDArray[np.uint16]) -> int:
     """
     Compute the Otsu threshold for a histogram of pixel values.
@@ -158,30 +214,9 @@ def _edge_position(
 
 def calculate_diameter_pixels(raw_payload: bytes | bytearray) -> float:
     """Decode one TCD2 frame and return its shadow width in pixels."""
-    if len(raw_payload) != FRAME_LENGTH:
-        raise WrongFormatError(f"TCD2 frame must be {FRAME_LENGTH} bytes.")
-    if not raw_payload.startswith(FRAME_MAGIC):
-        raise WrongFormatError("TCD2 frame has an invalid magic header.")
+    pixels = decode_tcd2_frame(raw_payload).pixels
+    logger.debug("Decoded %d active pixels from TCD2 frame.", pixels.size)
 
-    output_count = HEADER.unpack_from(raw_payload, len(FRAME_MAGIC))[-1]
-    if output_count != OUTPUT_COUNT:
-        raise WrongFormatError(f"TCD2 frame must contain {OUTPUT_COUNT} outputs.")
-
-    outputs = np.frombuffer(
-        raw_payload,
-        dtype="<u2",
-        count=OUTPUT_COUNT,
-        offset=FRAME_DATA_OFFSET,
-    )
-    if np.any(outputs > ADC_MAX):
-        raise WrongFormatError(
-            f"TCD2 frame contains an ADC code greater than {ADC_MAX}."
-        )
-    logger.debug("Decoded %d outputs from TCD2 frame.", outputs.size)
-    
-    pixels = outputs[PIXEL_START : PIXEL_START + PIXEL_COUNT]
-    logger.debug("Extracted %d pixels from TCD2 frame.", pixels.size)
-    
     split = _otsu_threshold(pixels)
     logger.debug("Computed Otsu threshold: %d", split)
 

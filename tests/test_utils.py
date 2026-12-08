@@ -13,6 +13,7 @@ from src.utils import (
     PIXEL_START,
     calculate_diameter_mm,
     calculate_diameter_pixels,
+    decode_tcd2_frame,
     measure_peak_width,
 )
 
@@ -39,6 +40,15 @@ class CalculateDiameterTests(unittest.TestCase):
 
         self.assertEqual(len(frame), FRAME_LENGTH)
         self.assertAlmostEqual(calculate_diameter_pixels(frame), 100.0)
+
+    def test_decodes_tcd2_metadata_and_active_pixels(self):
+        decoded = decode_tcd2_frame(make_frame())
+
+        self.assertEqual(decoded.frames, 3)
+        self.assertEqual(decoded.exposure_us, 100)
+        self.assertEqual(decoded.pixels.shape, (PIXEL_COUNT,))
+        self.assertEqual(decoded.pixels[100], 3600)
+        self.assertEqual(decoded.pixels[99], 1800)
 
     def test_interpolates_edges_between_pixels(self):
         pixels = np.full(PIXEL_COUNT, 1800, dtype="<u2")

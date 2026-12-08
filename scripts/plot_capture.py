@@ -1,27 +1,47 @@
 #!/usr/bin/env python3
-"""Plot pixel captures saved from the MQTT viewer's binary payloads.
+"""Plot saved pixel captures or view TCD2 sensor frames live over MQTT.
 
-Usage: python3 scripts/plot_capture.py [capture.bin] [--frame-index 0] [--save plot.png]
+Usage:
+  python3 scripts/plot_capture.py [capture.bin] [--frame-index 0] [--save plot.png]
+  python3 scripts/plot_capture.py --live [--config config/config.yaml]
 """
 
 import argparse
+import json
+import logging
 import struct
 import sys
+import threading
+from collections import deque
 from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
+import paho.mqtt.client as mqtt
+from matplotlib.widgets import TextBox
+from paho.mqtt.properties import Properties
+from paho.mqtt.reasoncodes import ReasonCode
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from src.config import AppConfig, load_config
 from src.errors import MeasurementError, WrongFormatError
-from src.utils import calculate_diameter_pixels, measure_peak_width
+from src.utils import (
+    ADC_MAX,
+    PIXEL_COUNT,
+    calculate_diameter_mm,
+    calculate_diameter_pixels,
+    decode_tcd2_frame,
+    measure_peak_width,
+)
 
-PIXEL_COUNT = 3648
-HEADER = struct.Struct("<IQI")
-RECORD_SIZE = HEADER.size + 2 * PIXEL_COUNT
-ADC_MAX = 4095
+CAPTURE_HEADER = struct.Struct("<IQI")
+CAPTURE_RECORD_SIZE = CAPTURE_HEADER.size + 2 * PIXEL_COUNT
+LIVE_STATS_TOPIC = "optical-diameter/stats"
+EXPOSURE_SET_TOPIC = "optical-diameter/exposure/set"
+EXPOSURE_RANGE_US = (10, 1_000_000)
+logger = logging.getLogger(__name__)
 
 
 def read_capture(
@@ -29,25 +49,29 @@ def read_capture(
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, bytes]:
     """Read concatenated MQTT pixel payloads and return metadata and pixel rows."""
     data = path.read_bytes()
-    if not data or len(data) % RECORD_SIZE:
+    if not data or len(data) % CAPTURE_RECORD_SIZE:
         raise ValueError(
-            f"{path} must contain one or more complete {RECORD_SIZE}-byte readings "
+            f"{path} must contain one or more complete "
+            f"{CAPTURE_RECORD_SIZE}-byte readings "
             f"(got {len(data)} bytes)"
         )
 
-    frame_count = len(data) // RECORD_SIZE
+    frame_count = len(data) // CAPTURE_RECORD_SIZE
     sequences = np.empty(frame_count, dtype=np.uint32)
     uptimes_us = np.empty(frame_count, dtype=np.uint64)
     exposures_us = np.empty(frame_count, dtype=np.uint32)
     pixels = np.empty((frame_count, PIXEL_COUNT), dtype=np.uint16)
 
-    for index, offset in enumerate(range(0, len(data), RECORD_SIZE)):
-        sequence, uptime_us, exposure_us = HEADER.unpack_from(data, offset)
+    for index, offset in enumerate(range(0, len(data), CAPTURE_RECORD_SIZE)):
+        sequence, uptime_us, exposure_us = CAPTURE_HEADER.unpack_from(data, offset)
         sequences[index] = sequence
         uptimes_us[index] = uptime_us
         exposures_us[index] = exposure_us
         pixels[index] = np.frombuffer(
-            data, dtype="<u2", count=PIXEL_COUNT, offset=offset + HEADER.size
+            data,
+            dtype="<u2",
+            count=PIXEL_COUNT,
+            offset=offset + CAPTURE_HEADER.size,
         )
 
     if np.any(uptimes_us[1:] <= uptimes_us[:-1]):
@@ -57,6 +81,210 @@ def read_capture(
 
     elapsed_s = (uptimes_us - uptimes_us[0]).astype(np.float64) / 1_000_000
     return sequences, elapsed_s, exposures_us, pixels, data
+
+
+def exposure_payload(text: str) -> bytes | None:
+    """Return a producer-compatible exposure command, or None if invalid."""
+    try:
+        exposure_us = int(text.strip())
+    except ValueError:
+        return None
+    low, high = EXPOSURE_RANGE_US
+    return str(exposure_us).encode() if low <= exposure_us <= high else None
+
+
+def run_live(config: AppConfig, history_size: int) -> int:
+    """Plot incoming TCD2 frames and their current diameter estimate."""
+    incoming_frames: deque[bytes] = deque(maxlen=history_size * 2)
+    lock = threading.Lock()
+    latest_stats: bytes | None = None
+
+    client = mqtt.Client(
+        callback_api_version=mqtt.CallbackAPIVersion.VERSION2,
+        client_id=f"{config.mqtt.client_id}-plotter",
+    )
+    if config.mqtt.username is not None and config.mqtt.password is not None:
+        client.username_pw_set(config.mqtt.username, config.mqtt.password)
+
+    def on_connect(
+        connected_client: mqtt.Client,
+        _userdata: object,
+        _flags: object,
+        reason_code: ReasonCode,
+        _properties: Properties | None,
+    ) -> None:
+        if reason_code.is_failure:
+            logger.error("MQTT connection failed: %s", reason_code)
+            return
+        for topic in (config.topics.input, LIVE_STATS_TOPIC):
+            result, _message_id = connected_client.subscribe(topic, qos=0)
+            if result != mqtt.MQTT_ERR_SUCCESS:
+                logger.error("Could not subscribe to topic %s (code %s)", topic, result)
+
+    def on_message(
+        _client: mqtt.Client,
+        _userdata: object,
+        message: mqtt.MQTTMessage,
+    ) -> None:
+        nonlocal latest_stats
+        with lock:
+            if message.topic == config.topics.input:
+                incoming_frames.append(message.payload)
+            elif message.topic == LIVE_STATS_TOPIC:
+                latest_stats = message.payload
+
+    client.on_connect = on_connect
+    client.on_message = on_message
+    client.connect(
+        config.mqtt.host,
+        config.mqtt.port,
+        config.mqtt.keepalive_seconds,
+    )
+    client.loop_start()
+
+    try:
+        plt.ion()
+        figure, (heatmap_axes, profile_axes) = plt.subplots(
+            2,
+            1,
+            figsize=(12, 8),
+            gridspec_kw={"height_ratios": [3, 2]},
+        )
+        figure.subplots_adjust(bottom=0.18, hspace=0.3)
+        profile_line, = profile_axes.plot(
+            np.arange(1, PIXEL_COUNT + 1), np.zeros(PIXEL_COUNT)
+        )
+        profile_axes.set(
+            xlabel="Pixel (S1-S3648)",
+            ylabel="ADC code (lower = brighter)",
+            ylim=(0, ADC_MAX),
+            xlim=(1, PIXEL_COUNT),
+        )
+        profile_axes.set_title("Waiting for sensor frames")
+        heatmap_axes.set(
+            xlabel="Pixel (S1-S3648)",
+            ylabel="Recent delivered frames",
+            xlim=(0.5, PIXEL_COUNT + 0.5),
+        )
+        figure.suptitle(f"Live MQTT stream: {config.topics.input}")
+
+        low, high = EXPOSURE_RANGE_US
+        exposure_box = TextBox(
+            figure.add_axes((0.23, 0.04, 0.2, 0.06)),
+            "Exposure [µs] ",
+            initial="100",
+        )
+        status_text = figure.text(0.47, 0.055, f"Enter {low}-{high} µs")
+        health_text = figure.text(0.02, 0.94, "Producer stats: waiting")
+
+        def set_exposure(text: str) -> None:
+            payload = exposure_payload(text)
+            if payload is None:
+                status_text.set_text(f"Invalid exposure: enter {low}-{high} µs")
+                return
+            info = client.publish(EXPOSURE_SET_TOPIC, payload, qos=0)
+            if info.rc != mqtt.MQTT_ERR_SUCCESS:
+                status_text.set_text(f"Exposure publish failed (code {info.rc})")
+            else:
+                status_text.set_text(
+                    f"Requested {payload.decode()} µs; waiting for frame confirmation"
+                )
+
+        exposure_box.on_submit(set_exposure)
+
+        history: deque[np.ndarray] = deque(maxlen=history_size)
+        heatmap = None
+        while plt.fignum_exists(figure.number):
+            with lock:
+                pending_frames = list(incoming_frames)
+                incoming_frames.clear()
+                new_stats = latest_stats
+                latest_stats = None
+
+            for payload in pending_frames:
+                try:
+                    frame = decode_tcd2_frame(payload)
+                except WrongFormatError as error:
+                    logger.warning("Ignoring invalid frame from MQTT: %s", error)
+                    continue
+                history.append(frame.pixels.copy())
+                profile_line.set_ydata(frame.pixels)
+                profile_axes.set_title(
+                    f"Capture {frame.frames} · exposure {frame.exposure_us} µs"
+                )
+                try:
+                    diameter_pixels = calculate_diameter_pixels(payload)
+                    diameter_mm = calculate_diameter_mm(
+                        diameter_pixels, config.measurement.mm_per_pixel
+                    )
+                except MeasurementError as error:
+                    status_text.set_text(f"Measurement unavailable: {error}")
+                else:
+                    status_text.set_text(
+                        f"Width {diameter_pixels:.2f} px / "
+                        f"{diameter_mm:.4f} mm"
+                    )
+
+                if history:
+                    pixel_history = np.stack(history)
+                    bottom = 0.5
+                    top = len(history) + 0.5
+                    if heatmap is None:
+                        heatmap = heatmap_axes.imshow(
+                            pixel_history,
+                            origin="lower",
+                            aspect="auto",
+                            interpolation="nearest",
+                            extent=(0.5, PIXEL_COUNT + 0.5, bottom, top),
+                            vmin=0,
+                            vmax=ADC_MAX,
+                            cmap="viridis",
+                        )
+                        figure.colorbar(
+                            heatmap,
+                            ax=heatmap_axes,
+                            label="ADC code (lower = brighter)",
+                        )
+                    else:
+                        heatmap.set_data(pixel_history)
+                        heatmap.set_extent(
+                            (0.5, PIXEL_COUNT + 0.5, bottom, top)
+                        )
+                    heatmap_axes.set_ylim(bottom, top)
+                    heatmap_axes.set_ylabel(
+                        "Recent delivered frames (oldest at bottom)"
+                    )
+
+            if new_stats is not None:
+                try:
+                    stats = json.loads(new_stats)
+                    if not isinstance(stats, dict):
+                        raise ValueError("stats payload must be a JSON object")
+                except (UnicodeDecodeError, ValueError) as error:
+                    logger.warning("Ignoring invalid producer stats: %s", error)
+                else:
+                    counters = (
+                        "frames",
+                        "unpublished",
+                        "implausible",
+                        "late",
+                        "overruns",
+                        "starts",
+                    )
+                    health_text.set_text(
+                        "Producer stats: "
+                        + " · ".join(
+                            f"{key} {stats[key]}" for key in counters if key in stats
+                        )
+                    )
+
+            if pending_frames or new_stats is not None:
+                figure.canvas.draw_idle()
+            plt.pause(0.02)
+    finally:
+        client.loop_stop()
+        client.disconnect()
+    return 0
 
 
 def time_edges(elapsed_s: np.ndarray) -> np.ndarray:
@@ -72,9 +300,31 @@ def time_edges(elapsed_s: np.ndarray) -> np.ndarray:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Plot pixel captures saved from the MQTT viewer's binary payloads.")
-    parser.add_argument("capture", nargs="?", type=Path, default=Path("data/capture.bin"))
-    parser.add_argument("--save", type=Path, help="also save the plot to this image file")
+    parser = argparse.ArgumentParser(description="Plot saved pixel captures or view TCD2 sensor frames live over MQTT")
+    parser.add_argument("capture", nargs="?", type=Path, help="saved capture file")
+    parser.add_argument(
+        "--live",
+        action="store_true",
+        help=(
+            "subscribe to the configured MQTT input topic and plot incoming "
+            "TCD2 frames"
+        ),
+    )
+    parser.add_argument(
+        "--config",
+        type=Path,
+        default=Path("config/config.yaml"),
+        help="MQTT and calibration config for live mode",
+    )
+    parser.add_argument(
+        "--history",
+        type=int,
+        default=100,
+        help="number of recent frames shown in the live heatmap (default: 100)",
+    )
+    parser.add_argument(
+        "--save", type=Path, help="also save the plot to this image file"
+    )
     parser.add_argument(
         "--frame-index",
         type=int,
@@ -83,6 +333,15 @@ def main() -> int:
     )
     args = parser.parse_args()
 
+    if args.live:
+        if args.capture is not None or args.save is not None or args.frame_index != 0:
+            parser.error("--live cannot be combined with capture-mode arguments")
+        if args.history < 1:
+            parser.error("--history must be at least 1")
+        logging.basicConfig(level=logging.INFO)
+        return run_live(load_config(args.config), args.history)
+
+    args.capture = args.capture or Path("data/capture.bin")
     sequences, elapsed_s, exposures_us, pixels, capture_data = read_capture(
         args.capture
     )
@@ -91,8 +350,10 @@ def main() -> int:
             f"--frame-index must be between 0 and {len(sequences) - 1} "
             f"(got {args.frame_index})"
         )
-    record_offset = args.frame_index * RECORD_SIZE
-    raw_record = capture_data[record_offset : record_offset + RECORD_SIZE]
+    record_offset = args.frame_index * CAPTURE_RECORD_SIZE
+    raw_record = capture_data[
+        record_offset : record_offset + CAPTURE_RECORD_SIZE
+    ]
     try:
         diameter_pixels = calculate_diameter_pixels(raw_record)
     except (MeasurementError, WrongFormatError) as error:
@@ -117,7 +378,11 @@ def main() -> int:
     )
 
     figure, (heatmap_axes, profile_axes) = plt.subplots(
-        2, 1, figsize=(12, 8), gridspec_kw={"height_ratios": [3, 2]}, layout="constrained"
+        2,
+        1,
+        figsize=(12, 8),
+        gridspec_kw={"height_ratios": [3, 2]},
+        layout="constrained",
     )
 
     image = heatmap_axes.pcolormesh(
