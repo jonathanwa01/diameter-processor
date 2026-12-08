@@ -1,5 +1,6 @@
 import logging
 import struct
+from dataclasses import dataclass
 
 import numpy as np
 from numpy.typing import NDArray
@@ -19,11 +20,27 @@ FRAME_LENGTH = FRAME_DATA_OFFSET + OUTPUTS.size
 logger = logging.getLogger(__name__)
 
 
+@dataclass(frozen=True)
+class PeakMeasurement:
+    peak_pixel: int
+    peak_adc: int
+    half_height_adc: float
+    left_edge_pixel: float
+    right_edge_pixel: float
+    width_pixels: float
+
+
 def _otsu_threshold(pixels: NDArray[np.uint16]) -> int:
     """
     Compute the Otsu threshold for a histogram of pixel values.
     This threshold separates bright and shadow pixels by maximizing the
     between-class variance.
+
+    Args:
+        pixels: A 1D numpy array of pixel values (uint16).
+    
+    Returns:
+        The computed Otsu threshold as an integer.
     """
     histogram = np.bincount(pixels, minlength=ADC_MAX + 1).astype(np.float64)
     levels = np.arange(ADC_MAX + 1, dtype=np.float64)
@@ -54,6 +71,76 @@ def _otsu_threshold(pixels: NDArray[np.uint16]) -> int:
     )
     variance[~valid_thresholds] = -1
     return int(np.argmax(variance))
+
+
+def measure_peak_width(pixels: NDArray[np.uint16]) -> PeakMeasurement:
+    """
+    Measure the widest interior high-ADC feature at half prominence.
+    
+    Args:
+        pixels: A 1D numpy array of pixel values (uint16).
+    
+    Returns:
+        A PeakMeasurement dataclass containing the peak pixel index, peak ADC value,
+    """
+    threshold = _otsu_threshold(pixels)
+    above_threshold = pixels > threshold
+    transitions = np.diff(np.pad(above_threshold.astype(np.int8), (1, 1)))
+    starts = np.flatnonzero(transitions == 1)
+    ends = np.flatnonzero(transitions == -1) - 1
+    interior_runs = [
+        (int(start), int(end))
+        for start, end in zip(starts, ends)
+        if start > 0 and end < pixels.size - 1
+    ]
+    if not interior_runs:
+        raise MeasurementError("Frame has no fully bounded high-ADC peak.")
+
+    start, end = max(interior_runs, key=lambda run: run[1] - run[0])
+    peak_index = start + int(np.argmax(pixels[start : end + 1]))
+    peak_adc = int(pixels[peak_index])
+
+    flank_width = 60
+    flank_gap = 5
+    left_flank = pixels[max(0, start - flank_width - flank_gap) : start - flank_gap]
+    right_flank = pixels[
+        end + flank_gap + 1 : min(pixels.size, end + flank_gap + flank_width + 1)
+    ]
+    if left_flank.size == 0 or right_flank.size == 0:
+        raise MeasurementError("Peak does not have enough neighboring samples for a baseline.")
+    baseline_adc = (float(np.median(left_flank)) + float(np.median(right_flank))) / 2
+    half_height_adc = baseline_adc + (peak_adc - baseline_adc) / 2
+
+    rising = np.flatnonzero(
+        (pixels[:-1] < half_height_adc) & (pixels[1:] >= half_height_adc)
+    )
+    falling = np.flatnonzero(
+        (pixels[:-1] >= half_height_adc) & (pixels[1:] < half_height_adc)
+    )
+    left_candidates = rising[rising < peak_index]
+    right_candidates = falling[falling >= peak_index]
+    if left_candidates.size == 0 or right_candidates.size == 0:
+        raise MeasurementError("Peak is missing a half-prominence edge crossing.")
+
+    def interpolate_crossing(index: int) -> float:
+        first = float(pixels[index])
+        second = float(pixels[index + 1])
+        return index + 1 + (half_height_adc - first) / (second - first)
+
+    left_edge_pixel = interpolate_crossing(int(left_candidates[-1]))
+    right_edge_pixel = interpolate_crossing(int(right_candidates[0]))
+    width_pixels = right_edge_pixel - left_edge_pixel
+    if not np.isfinite(width_pixels) or width_pixels <= 0:
+        raise MeasurementError("Frame produced an invalid peak width.")
+
+    return PeakMeasurement(
+        peak_pixel=peak_index + 1,
+        peak_adc=peak_adc,
+        half_height_adc=half_height_adc,
+        left_edge_pixel=left_edge_pixel,
+        right_edge_pixel=right_edge_pixel,
+        width_pixels=width_pixels,
+    )
 
 
 def _edge_position(
@@ -152,26 +239,12 @@ def calculate_diameter_pixels(raw_payload: bytes | bytearray) -> float:
     if not np.isfinite(width_pixels) or width_pixels <= 0:
         raise MeasurementError("Frame produced an invalid shadow width.")
 
-    return float(width_pixels)
-
+    return width_pixels
 
 def calculate_diameter_mm(diameter_pixels: float, mm_per_pixel: float) -> float:
-    """Convert a pixel diameter to millimeters using the calibrated scale."""
-    if (
-        not isinstance(diameter_pixels, (int, float))
-        or not np.isfinite(diameter_pixels)
-        or diameter_pixels <= 0
-    ):
-        raise MeasurementError(
-            "'diameter_pixels' must be a finite value greater than zero."
-        )
-    if (
-        not isinstance(mm_per_pixel, (int, float))
-        or not np.isfinite(mm_per_pixel)
-        or mm_per_pixel <= 0
-    ):
-        raise MeasurementError(
-            "'measurement.mm_per_pixel' must be a finite value greater than zero."
-        )
-
+    """Convert a shadow width in pixels to millimeters."""
+    if not np.isfinite(diameter_pixels) or diameter_pixels <= 0:
+        raise MeasurementError("Invalid shadow width in pixels.")
+    if not np.isfinite(mm_per_pixel) or mm_per_pixel <= 0:
+        raise MeasurementError("Invalid millimeters per pixel conversion factor.")
     return diameter_pixels * mm_per_pixel

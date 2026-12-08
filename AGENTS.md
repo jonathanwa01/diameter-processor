@@ -94,9 +94,13 @@ This is an MQTT subscriber/publisher scaffold, NOT a validated diameter-measurem
 
     src/mqtt_client.py receives bytes, calls an injected transform, and publishes the returned bytes.
 
-    src/calculator.py defines calculate_diameter_pixels(raw_payload) -> float to
+    src/utils.py defines calculate_diameter_pixels(raw_payload) -> float to
     extract the shadow width in pixels and calculate_diameter_mm(diameter_pixels,
     mm_per_pixel) -> float to convert it to millimeters.
+
+    src/utils.py also defines PeakMeasurement and measure_peak_width(pixels) for
+    offline analysis of viewer-captured pixel records; this is separate from the
+    TCD2 MQTT frame decoder.
 
     The pixel calculation validates and decodes a TCD2 frame, detects one contiguous
     shadow, and interpolates its edges. The separate millimeter calculation applies

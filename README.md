@@ -8,7 +8,7 @@ filament-diameter measurements.
 - `config/config.example.yaml` documents broker and topic settings.
 - `src/config.py` loads and validates the YAML configuration.
 - `src/mqtt_client.py` subscribes to the input topic and publishes transformed payloads.
-- `src/calculator.py` is the isolated sensor-to-diameter calculation.
+- `src/utils.py` contains the TCD2 diameter calculation and reusable peak-width measurement.
 - `tests/` contains unit tests that do not require a live MQTT broker.
 
 ## Setup

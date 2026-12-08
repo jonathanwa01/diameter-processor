@@ -7,7 +7,7 @@ from paho.mqtt.reasoncodes import ReasonCode
 
 from src.errors import MeasurementError, WrongFormatError
 
-from .calculator import calculate_diameter_mm, calculate_diameter_pixels
+from .utils import calculate_diameter_mm, calculate_diameter_pixels
 from .config import AppConfig
 
 logger = logging.getLogger(__name__)
