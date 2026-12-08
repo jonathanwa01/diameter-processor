@@ -86,6 +86,8 @@ The producer's TCD1304 library computes a rounded mean and spread for the shield
 
 ## Source references
 
+Producer repository: <https://git.tu-berlin.de/j.t.leh/optical-diameter>
+
 Verified producer sources at the commit above:
 
 - `src/mqtt.rs`: topic behavior, TCD2 encoding, cadence, QoS, reconnect behavior.
