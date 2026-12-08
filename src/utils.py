@@ -145,6 +145,9 @@ def _otsu_threshold(pixels: NDArray[np.uint16]) -> int:
 def measure_peak_width(pixels: NDArray[np.uint16]) -> PeakMeasurement:
     """
     Measure the widest interior high-ADC feature at half prominence.
+    The function identifies the peak pixel, computes the half-height ADC value,
+    and finds the left and right edge pixel positions where the signal crosses
+    the half-height value.
 
     Args:
         pixels: A 1D numpy array of pixel values (uint16).
@@ -164,7 +167,7 @@ def measure_peak_width(pixels: NDArray[np.uint16]) -> PeakMeasurement:
     ends = np.flatnonzero(transitions == -1) - 1
     interior_runs = [
         (int(start), int(end))
-        for start, end in zip(starts, ends)
+        for start, end in zip(starts, ends, strict=False)
         if start > 0 and end < pixels.size - 1
     ]
     if not interior_runs:
