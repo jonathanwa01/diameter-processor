@@ -3,7 +3,8 @@ import unittest
 
 import numpy as np
 
-from src.calculator import (
+from src.errors import MeasurementError, WrongFormatError
+from src.utils import (
     FRAME_LENGTH,
     FRAME_MAGIC,
     HEADER,
@@ -12,8 +13,9 @@ from src.calculator import (
     PIXEL_START,
     calculate_diameter_mm,
     calculate_diameter_pixels,
+    decode_tcd2_frame,
+    measure_peak_width,
 )
-from src.errors import MeasurementError, WrongFormatError
 
 
 def make_frame(
@@ -38,6 +40,15 @@ class CalculateDiameterTests(unittest.TestCase):
 
         self.assertEqual(len(frame), FRAME_LENGTH)
         self.assertAlmostEqual(calculate_diameter_pixels(frame), 100.0)
+
+    def test_decodes_tcd2_metadata_and_active_pixels(self):
+        decoded = decode_tcd2_frame(make_frame())
+
+        self.assertEqual(decoded.frames, 3)
+        self.assertEqual(decoded.exposure_us, 100)
+        self.assertEqual(decoded.pixels.shape, (PIXEL_COUNT,))
+        self.assertEqual(decoded.pixels[100], 3600)
+        self.assertEqual(decoded.pixels[99], 1800)
 
     def test_interpolates_edges_between_pixels(self):
         pixels = np.full(PIXEL_COUNT, 1800, dtype="<u2")
@@ -113,6 +124,20 @@ class CalculateDiameterTests(unittest.TestCase):
     def test_rejects_invalid_pixel_diameter(self):
         with self.assertRaisesRegex(MeasurementError, "diameter_pixels"):
             calculate_diameter_mm(0, 0.01)
+
+
+class MeasurePeakWidthTests(unittest.TestCase):
+    def test_measures_widest_bounded_peak_at_half_prominence(self):
+        pixels = np.full(200, 1000, dtype=np.uint16)
+        pixels[60:140] = 3000
+
+        measurement = measure_peak_width(pixels)
+
+        self.assertEqual(measurement.peak_pixel, 61)
+        self.assertEqual(measurement.peak_adc, 3000)
+        self.assertAlmostEqual(measurement.left_edge_pixel, 60.5)
+        self.assertAlmostEqual(measurement.right_edge_pixel, 140.5)
+        self.assertAlmostEqual(measurement.width_pixels, 80.0)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,32 @@
+services:
+  mosquitto:
+    image: eclipse-mosquitto:2
+    ports:
+      - "127.0.0.1:1883:1883"
+    volumes:
+      - ./docker/mosquitto-local.conf:/mosquitto/config/mosquitto.conf:ro
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "mosquitto_pub",
+          "-h",
+          "127.0.0.1",
+          "-p",
+          "1883",
+          "-t",
+          "healthcheck",
+          "-m",
+          "ok",
+        ]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+
+  simulator:
+    build: .
+    command: ["python", "scripts/simulate_sensor.py", "--host", "mosquitto"]
+    depends_on:
+      mosquitto:
+        condition: service_healthy
+    restart: unless-stopped

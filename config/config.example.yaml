@@ -9,4 +9,4 @@ topics:
   output: sensors/diameter
 
 measurement:
-  mm_per_pixel: 1.0 # Set to the calibrated object-plane scale before running.
+  mm_per_pixel: 0.008 # Set to the calibrated object-plane scale before running.
