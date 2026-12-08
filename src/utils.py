@@ -43,13 +43,23 @@ class Tcd2Frame:
 
 
 def decode_tcd2_frame(raw_payload: bytes | bytearray) -> Tcd2Frame:
-    """Validate and decode active pixels and metadata from one TCD2 frame."""
+    """Validate and decode active pixels and metadata from one TCD2 frame.
+    
+    Args:
+        raw_payload: A bytes or bytearray object containing the raw TCD2 frame data.
+
+    Returns:
+        A Tcd2Frame dataclass containing the decoded metadata and pixel values.
+    
+    Raises:
+        WrongFormatError: If the frame is not the expected length, does not start with
+            the correct magic header, or contains invalid pixel values.
+    """
     if len(raw_payload) != FRAME_LENGTH:
         raise WrongFormatError(f"TCD2 frame must be {FRAME_LENGTH} bytes.")
     if not raw_payload.startswith(FRAME_MAGIC):
         raise WrongFormatError("TCD2 frame has an invalid magic header.")
-
-    values = HEADER.unpack_from(raw_payload, len(FRAME_MAGIC))
+    
     (
         frames,
         unpublished,
@@ -59,7 +69,7 @@ def decode_tcd2_frame(raw_payload: bytes | bytearray) -> Tcd2Frame:
         starts,
         exposure_us,
         output_count,
-    ) = values
+    ) = HEADER.unpack_from(raw_payload, len(FRAME_MAGIC))
     if output_count != OUTPUT_COUNT:
         raise WrongFormatError(f"TCD2 frame must contain {OUTPUT_COUNT} outputs.")
 
@@ -97,6 +107,9 @@ def _otsu_threshold(pixels: NDArray[np.uint16]) -> int:
     
     Returns:
         The computed Otsu threshold as an integer.
+
+    Raises:
+        MeasurementError: If the pixel array does not contain separable bright and shadow levels.
     """
     histogram = np.bincount(pixels, minlength=ADC_MAX + 1).astype(np.float64)
     levels = np.arange(ADC_MAX + 1, dtype=np.float64)
@@ -137,7 +150,12 @@ def measure_peak_width(pixels: NDArray[np.uint16]) -> PeakMeasurement:
         pixels: A 1D numpy array of pixel values (uint16).
     
     Returns:
-        A PeakMeasurement dataclass containing the peak pixel index, peak ADC value,
+        A PeakMeasurement dataclass containing the peak pixel index, peak ADC value
+        half-height ADC value, left and right edge pixel positions, and width in pixels.
+
+    Raises:
+        MeasurementError: If the pixel array does not contain a valid peak or if the
+            peak width cannot be computed.
     """
     threshold = _otsu_threshold(pixels)
     above_threshold = pixels > threshold

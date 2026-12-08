@@ -153,8 +153,30 @@ def run_live(config: AppConfig, history_size: int) -> int:
         )
         figure.subplots_adjust(bottom=0.18, hspace=0.3)
         profile_line, = profile_axes.plot(
-            np.arange(1, PIXEL_COUNT + 1), np.zeros(PIXEL_COUNT)
+            np.arange(1, PIXEL_COUNT + 1),
+            np.zeros(PIXEL_COUNT),
+            label="ADC profile",
         )
+        peak_marker, = profile_axes.plot(
+            [], [], marker="o", color="tab:red", linestyle="none", label="Peak"
+        )
+        left_edge_line = profile_axes.axvline(
+            1, color="tab:green", linestyle=":", label="Left half-prominence edge"
+        )
+        right_edge_line = profile_axes.axvline(
+            1, color="tab:orange", linestyle=":", label="Right half-prominence edge"
+        )
+        half_prominence_line = profile_axes.axhline(
+            0, color="tab:purple", linestyle="--", label="Half-prominence level"
+        )
+        peak_artists = (
+            peak_marker,
+            left_edge_line,
+            right_edge_line,
+            half_prominence_line,
+        )
+        for artist in peak_artists:
+            artist.set_visible(False)
         profile_axes.set(
             xlabel="Pixel (S1-S3648)",
             ylabel="ADC code (lower = brighter)",
@@ -162,6 +184,15 @@ def run_live(config: AppConfig, history_size: int) -> int:
             xlim=(1, PIXEL_COUNT),
         )
         profile_axes.set_title("Waiting for sensor frames")
+        peak_text = profile_axes.text(
+            0.015,
+            0.98,
+            "Peak measurement: waiting",
+            transform=profile_axes.transAxes,
+            va="top",
+            bbox={"facecolor": "white", "alpha": 0.85, "edgecolor": "none"},
+        )
+        profile_axes.legend(loc="upper right")
         heatmap_axes.set(
             xlabel="Pixel (S1-S3648)",
             ylabel="Recent delivered frames",
@@ -213,6 +244,34 @@ def run_live(config: AppConfig, history_size: int) -> int:
                 profile_axes.set_title(
                     f"Capture {frame.frames} · exposure {frame.exposure_us} µs"
                 )
+                try:
+                    peak_measurement = measure_peak_width(frame.pixels)
+                except MeasurementError as error:
+                    for artist in peak_artists:
+                        artist.set_visible(False)
+                    peak_text.set_text(f"Peak measurement unavailable: {error}")
+                else:
+                    peak_marker.set_data(
+                        [peak_measurement.peak_pixel], [peak_measurement.peak_adc]
+                    )
+                    left_edge_line.set_xdata(
+                        [peak_measurement.left_edge_pixel] * 2
+                    )
+                    right_edge_line.set_xdata(
+                        [peak_measurement.right_edge_pixel] * 2
+                    )
+                    half_prominence_line.set_ydata(
+                        [peak_measurement.half_height_adc] * 2
+                    )
+                    for artist in peak_artists:
+                        artist.set_visible(True)
+                    peak_text.set_text(
+                        f"peak_pixel={peak_measurement.peak_pixel}, "
+                        f"peak_adc={peak_measurement.peak_adc}\n"
+                        f"left_edge_pixel={peak_measurement.left_edge_pixel:.2f}, "
+                        f"right_edge_pixel={peak_measurement.right_edge_pixel:.2f}\n"
+                        f"half-prominence width={peak_measurement.width_pixels:.2f} px"
+                    )
                 try:
                     diameter_pixels = calculate_diameter_pixels(payload)
                     diameter_mm = calculate_diameter_mm(
