@@ -10,6 +10,7 @@ RUN uv sync --frozen --no-install-project --no-dev
 
 COPY main.py ./
 COPY src/ ./src/
+COPY scripts/simulate_sensor.py ./scripts/
 COPY config/config.docker.yaml ./config/
 
 ENV PATH="/app/.venv/bin:$PATH" \

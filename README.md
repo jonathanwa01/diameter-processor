@@ -78,6 +78,31 @@ heatmap retains the latest 100 frames by default; change this with
 `--history`, for example `--history 200`. This is a visualization of the
 incoming raw ADC stream, not a validation of measurement accuracy.
 
+## Synthetic MQTT sensor
+
+To exercise the processor without the sensor, run a synthetic TCD2 frame
+publisher against a local MQTT broker:
+
+```shell
+uv run python scripts/simulate_sensor.py --host localhost
+```
+
+It publishes valid 7422-byte frames to `optical-diameter/frame` at 10 frames/s
+using MQTT 5 and QoS 0. Each frame has 3648 active pixels with a high-ADC
+Gaussian peak (100-pixel full width at half maximum by default), Gaussian noise
+(20 ADC-code standard deviation by default), and 100 µs exposure metadata. The
+peak center, height, and width vary frame-to-frame by default; use
+`--peak-center-jitter`, `--peak-height-jitter`, and `--peak-width-jitter` to
+adjust their variation. `--noise`, `--peak-center`, `--peak-width`, `--rate`,
+`--topic`, and `--seed` also configure the stream. Stop the continuous stream
+with Ctrl+C, or use `--frames 20` to publish a finite number. Use
+`--host mosquitto` when running on the producer's Docker network.
+
+The simulator generates TCD2 MQTT frames; `data/capture.bin` instead stores
+viewer records with a per-record sequence, uptime, exposure, and 3648 pixels.
+The synthetic signal is for software testing only and is not a physical sensor
+recording or a calibrated diameter reference.
+
 Install the development tools and enable the Ruff pre-commit hooks with:
 
 ```shell
@@ -104,6 +129,29 @@ docker compose up --build
 ```
 
 The producer broker is available to the processor as `mosquitto:1883` on the external `optical-diameter_default` network. The sensor publishes frames to `optical-diameter/frame`; the processor publishes an ASCII decimal diameter in millimeters to `sensors/diameter`. Both Compose projects must use the default network name from their project directories. If the broker requires credentials, export `MQTT_USERNAME` and `MQTT_PASSWORD` before starting Compose.
+
+### Run a local broker and simulator in Docker
+
+To test the processor without the sensor or the producer's Compose project, start
+the standalone simulation stack:
+
+```shell
+docker compose -f compose.simulator.yaml up --build
+```
+
+This starts Mosquitto, the processor, and the synthetic sensor publisher. The
+simulator sends frames to `optical-diameter/frame`; the processor logs its
+calculated measurements and publishes them to `sensors/diameter`. The broker is
+available to host tools at `localhost:1883`. To inspect published measurements
+from another terminal:
+
+```shell
+mosquitto_sub -h localhost -p 1883 -t sensors/diameter
+```
+
+Stop the stack with Ctrl+C, then run `docker compose -f compose.simulator.yaml
+down`. This local broker allows anonymous access and is bound to the host's
+loopback interface only; do not use it as a production broker.
 
 ## Frame decoding and measurement
 

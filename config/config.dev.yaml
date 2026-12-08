@@ -1,5 +1,5 @@
 mqtt:
-  host: mosquitto
+  host: localhost
   port: 1883
   keepalive_seconds: 60
   client_id: diameter-processor
