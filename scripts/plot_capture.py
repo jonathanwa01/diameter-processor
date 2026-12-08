@@ -152,12 +152,12 @@ def run_live(config: AppConfig, history_size: int) -> int:
             gridspec_kw={"height_ratios": [3, 2]},
         )
         figure.subplots_adjust(bottom=0.18, hspace=0.3)
-        profile_line, = profile_axes.plot(
+        (profile_line,) = profile_axes.plot(
             np.arange(1, PIXEL_COUNT + 1),
             np.zeros(PIXEL_COUNT),
             label="ADC profile",
         )
-        peak_marker, = profile_axes.plot(
+        (peak_marker,) = profile_axes.plot(
             [], [], marker="o", color="tab:red", linestyle="none", label="Peak"
         )
         left_edge_line = profile_axes.axvline(
@@ -254,12 +254,8 @@ def run_live(config: AppConfig, history_size: int) -> int:
                     peak_marker.set_data(
                         [peak_measurement.peak_pixel], [peak_measurement.peak_adc]
                     )
-                    left_edge_line.set_xdata(
-                        [peak_measurement.left_edge_pixel] * 2
-                    )
-                    right_edge_line.set_xdata(
-                        [peak_measurement.right_edge_pixel] * 2
-                    )
+                    left_edge_line.set_xdata([peak_measurement.left_edge_pixel] * 2)
+                    right_edge_line.set_xdata([peak_measurement.right_edge_pixel] * 2)
                     half_prominence_line.set_ydata(
                         [peak_measurement.half_height_adc] * 2
                     )
@@ -281,8 +277,7 @@ def run_live(config: AppConfig, history_size: int) -> int:
                     status_text.set_text(f"Measurement unavailable: {error}")
                 else:
                     status_text.set_text(
-                        f"Width {diameter_pixels:.2f} px / "
-                        f"{diameter_mm:.4f} mm"
+                        f"Width {diameter_pixels:.2f} px / {diameter_mm:.4f} mm"
                     )
 
                 if history:
@@ -307,9 +302,7 @@ def run_live(config: AppConfig, history_size: int) -> int:
                         )
                     else:
                         heatmap.set_data(pixel_history)
-                        heatmap.set_extent(
-                            (0.5, PIXEL_COUNT + 0.5, bottom, top)
-                        )
+                        heatmap.set_extent((0.5, PIXEL_COUNT + 0.5, bottom, top))
                     heatmap_axes.set_ylim(bottom, top)
                     heatmap_axes.set_ylabel(
                         "Recent delivered frames (oldest at bottom)"
@@ -360,14 +353,15 @@ def time_edges(elapsed_s: np.ndarray) -> np.ndarray:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Plot saved pixel captures or view TCD2 sensor frames live over MQTT")
+    parser = argparse.ArgumentParser(
+        description="Plot saved pixel captures or view TCD2 sensor frames live over MQTT"
+    )
     parser.add_argument("capture", nargs="?", type=Path, help="saved capture file")
     parser.add_argument(
         "--live",
         action="store_true",
         help=(
-            "subscribe to the configured MQTT input topic and plot incoming "
-            "TCD2 frames"
+            "subscribe to the configured MQTT input topic and plot incoming TCD2 frames"
         ),
     )
     parser.add_argument(
@@ -411,9 +405,7 @@ def main() -> int:
             f"(got {args.frame_index})"
         )
     record_offset = args.frame_index * CAPTURE_RECORD_SIZE
-    raw_record = capture_data[
-        record_offset : record_offset + CAPTURE_RECORD_SIZE
-    ]
+    raw_record = capture_data[record_offset : record_offset + CAPTURE_RECORD_SIZE]
     try:
         diameter_pixels = calculate_diameter_pixels(raw_record)
     except (MeasurementError, WrongFormatError) as error:

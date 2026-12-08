@@ -54,7 +54,7 @@ def make_synthetic_frame(
     rng: np.random.Generator | None = None,
 ) -> bytes:
     """Build one noisy TCD2 frame with a Gaussian peak and configurable variation.
-    
+
     Args:
         frame_number: The frame number to encode in the header.
         center_pixel: The center of the Gaussian peak in 1-based sensor pixels.
@@ -94,11 +94,18 @@ def make_synthetic_frame(
         center_pixel - center_jitter_pixels - largest_half_width < 1
         or center_pixel + center_jitter_pixels + largest_half_width > PIXEL_COUNT
     ):
-        raise ValueError("The varied peak's half-height width must fit inside the sensor.")
+        raise ValueError(
+            "The varied peak's half-height width must fit inside the sensor."
+        )
 
     generator = rng if rng is not None else np.random.default_rng()
-    if peak_adc - peak_adc_jitter <= BASELINE_ADC or peak_adc + peak_adc_jitter > ADC_MAX:
-        raise ValueError("Peak-height variation must stay above baseline and below ADC_MAX.")
+    if (
+        peak_adc - peak_adc_jitter <= BASELINE_ADC
+        or peak_adc + peak_adc_jitter > ADC_MAX
+    ):
+        raise ValueError(
+            "Peak-height variation must stay above baseline and below ADC_MAX."
+        )
     center_pixel += generator.uniform(-center_jitter_pixels, center_jitter_pixels)
     peak_adc += generator.uniform(-peak_adc_jitter, peak_adc_jitter)
     peak_width_pixels += generator.uniform(
@@ -110,9 +117,7 @@ def make_synthetic_frame(
         -0.5 * np.square((pixel_positions - center_pixel) / sigma)
     )
     if noise_stddev:
-        peak += generator.normal(
-            0, noise_stddev, PIXEL_COUNT
-        )
+        peak += generator.normal(0, noise_stddev, PIXEL_COUNT)
     pixels = np.clip(np.rint(peak), 0, ADC_MAX).astype("<u2")
 
     outputs = np.full(OUTPUT_COUNT, BASELINE_ADC, dtype="<u2")

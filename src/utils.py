@@ -44,13 +44,13 @@ class Tcd2Frame:
 
 def decode_tcd2_frame(raw_payload: bytes | bytearray) -> Tcd2Frame:
     """Validate and decode active pixels and metadata from one TCD2 frame.
-    
+
     Args:
         raw_payload: A bytes or bytearray object containing the raw TCD2 frame data.
 
     Returns:
         A Tcd2Frame dataclass containing the decoded metadata and pixel values.
-    
+
     Raises:
         WrongFormatError: If the frame is not the expected length, does not start with
             the correct magic header, or contains invalid pixel values.
@@ -59,7 +59,7 @@ def decode_tcd2_frame(raw_payload: bytes | bytearray) -> Tcd2Frame:
         raise WrongFormatError(f"TCD2 frame must be {FRAME_LENGTH} bytes.")
     if not raw_payload.startswith(FRAME_MAGIC):
         raise WrongFormatError("TCD2 frame has an invalid magic header.")
-    
+
     (
         frames,
         unpublished,
@@ -104,7 +104,7 @@ def _otsu_threshold(pixels: NDArray[np.uint16]) -> int:
 
     Args:
         pixels: A 1D numpy array of pixel values (uint16).
-    
+
     Returns:
         The computed Otsu threshold as an integer.
 
@@ -145,10 +145,10 @@ def _otsu_threshold(pixels: NDArray[np.uint16]) -> int:
 def measure_peak_width(pixels: NDArray[np.uint16]) -> PeakMeasurement:
     """
     Measure the widest interior high-ADC feature at half prominence.
-    
+
     Args:
         pixels: A 1D numpy array of pixel values (uint16).
-    
+
     Returns:
         A PeakMeasurement dataclass containing the peak pixel index, peak ADC value
         half-height ADC value, left and right edge pixel positions, and width in pixels.
@@ -181,7 +181,9 @@ def measure_peak_width(pixels: NDArray[np.uint16]) -> PeakMeasurement:
         end + flank_gap + 1 : min(pixels.size, end + flank_gap + flank_width + 1)
     ]
     if left_flank.size == 0 or right_flank.size == 0:
-        raise MeasurementError("Peak does not have enough neighboring samples for a baseline.")
+        raise MeasurementError(
+            "Peak does not have enough neighboring samples for a baseline."
+        )
     baseline_adc = (float(np.median(left_flank)) + float(np.median(right_flank))) / 2
     half_height_adc = baseline_adc + (peak_adc - baseline_adc) / 2
 
@@ -293,6 +295,7 @@ def calculate_diameter_pixels(raw_payload: bytes | bytearray) -> float:
         raise MeasurementError("Frame produced an invalid shadow width.")
 
     return width_pixels
+
 
 def calculate_diameter_mm(diameter_pixels: float, mm_per_pixel: float) -> float:
     """Convert a shadow width in pixels to millimeters."""
