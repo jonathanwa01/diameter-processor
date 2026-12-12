@@ -53,13 +53,13 @@ def make_synthetic_frame(
     exposure_us: int = DEFAULT_EXPOSURE_US,
     rng: np.random.Generator | None = None,
 ) -> bytes:
-    """Build one noisy TCD2 frame with a Gaussian peak and configurable variation.
+    """Build one noisy TCD2 frame with a sharp-edged peak and configurable variation.
 
     Args:
         frame_number: The frame number to encode in the header.
-        center_pixel: The center of the Gaussian peak in 1-based sensor pixels.
-        peak_width_pixels: The full width at half maximum of the Gaussian peak in pixels.
-        peak_adc: The peak ADC value of the Gaussian peak.
+        center_pixel: The center of the peak in 1-based sensor pixels.
+        peak_width_pixels: The width of the rectangular peak in pixels.
+        peak_adc: The peak ADC value of the rectangular peak.
         center_jitter_pixels: The maximum random shift of the peak center in pixels.
         peak_adc_jitter: The maximum random shift of the peak ADC value.
         peak_width_jitter_pixels: The maximum random shift of the peak width in pixels.
@@ -112,9 +112,12 @@ def make_synthetic_frame(
         -peak_width_jitter_pixels, peak_width_jitter_pixels
     )
     pixel_positions = np.arange(1, PIXEL_COUNT + 1, dtype=np.float64)
-    sigma = peak_width_pixels / (2 * math.sqrt(2 * math.log(2)))
-    peak = BASELINE_ADC + (peak_adc - BASELINE_ADC) * np.exp(
-        -0.5 * np.square((pixel_positions - center_pixel) / sigma)
+    peak_start = center_pixel - peak_width_pixels / 2
+    peak_end = center_pixel + peak_width_pixels / 2
+    peak = np.where(
+        (pixel_positions >= peak_start) & (pixel_positions < peak_end),
+        peak_adc,
+        BASELINE_ADC,
     )
     if noise_stddev:
         peak += generator.normal(0, noise_stddev, PIXEL_COUNT)
@@ -167,7 +170,7 @@ def _arguments() -> argparse.Namespace:
         "--peak-width",
         type=float,
         default=100,
-        help="peak full width at half maximum in pixels (default: %(default)s)",
+        help="rectangular peak width in pixels (default: %(default)s)",
     )
     parser.add_argument(
         "--peak-center-jitter",

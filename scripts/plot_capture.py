@@ -210,6 +210,7 @@ def run_live(config: AppConfig, history_size: int) -> int:
         health_text = figure.text(0.02, 0.94, "Producer stats: waiting")
 
         def set_exposure(text: str) -> None:
+            """Send a new exposure command to the producer over MQTT."""
             payload = exposure_payload(text)
             if payload is None:
                 status_text.set_text(f"Invalid exposure: enter {low}-{high} µs")

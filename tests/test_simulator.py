@@ -30,9 +30,17 @@ class SyntheticSensorFrameTests(unittest.TestCase):
         self.assertEqual(decoded.pixels.shape, (PIXEL_COUNT,))
         self.assertEqual(int(decoded.pixels.max()), 3690)
 
+        peak_indices = np.flatnonzero(decoded.pixels == 3690)
+        self.assertEqual(peak_indices.size, 80)
+        self.assertEqual(peak_indices[-1] - peak_indices[0] + 1, peak_indices.size)
+        self.assertEqual(int(decoded.pixels[peak_indices[0] - 1]), 1850)
+        self.assertEqual(int(decoded.pixels[peak_indices[-1] + 1]), 1850)
         self.assertGreater(calculate_diameter_pixels(frame), 0)
         measured_peak = measure_peak_width(decoded.pixels)
-        self.assertAlmostEqual(measured_peak.peak_pixel, 1500, delta=1)
+        measured_center = (
+            measured_peak.left_edge_pixel + measured_peak.right_edge_pixel
+        ) / 2
+        self.assertAlmostEqual(measured_center, 1500, delta=1)
         self.assertAlmostEqual(measured_peak.width_pixels, 80, delta=4)
 
     def test_rejects_peak_that_would_be_clipped_by_sensor_edge(self):

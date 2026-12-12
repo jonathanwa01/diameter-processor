@@ -121,7 +121,7 @@ uv run python scripts/simulate_sensor.py --host localhost
 
 It publishes valid 7422-byte frames to `optical-diameter/frame` at 10 frames/s
 using MQTT 5 and QoS 0. Each frame has 3648 active pixels with a high-ADC
-Gaussian peak (100-pixel full width at half maximum by default), Gaussian noise
+rectangular peak and abrupt edges (100 pixels wide by default), Gaussian noise
 (20 ADC-code standard deviation by default), and 100 µs exposure metadata. The
 peak center, height, and width vary frame-to-frame by default; use
 `--peak-center-jitter`, `--peak-height-jitter`, and `--peak-width-jitter` to
