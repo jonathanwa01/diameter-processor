@@ -37,14 +37,11 @@ Run the processor from the repository root:
 uv run main.py --config config/config.yaml
 ```
 
-Use `--info-only` to display INFO-level messages only; this also suppresses
-warnings and errors. Use `--verbose` to enable debug logging instead. These
-options cannot be combined. Logs are written to `diameter-processor.log` in the
-current working directory, with the selected verbosity, and the file is
-overwritten each time the processor starts.
+Use `--verbose` to enable debug logging. Each run creates a timestamped log file
+in `./.log`, named `diameter-processor-YYYYMMDD-HHMMSS-ffffff.log`. The log
+directory is ignored by Git.
 
 ```shell
-uv run main.py --config config/config.yaml --info-only
 uv run main.py --config config/config.yaml --verbose
 ```
 

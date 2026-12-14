@@ -1,16 +1,19 @@
 import argparse
 import logging
 from collections.abc import Sequence
+from datetime import datetime
 from pathlib import Path
 
 from .config import load_config
 from .mqtt_client import run_mqtt
 
-LOG_FILE = Path("diameter-processor.log")
+LOG_DIR = Path("./.log")
 
 
-def _only_info(record: logging.LogRecord) -> bool:
-    return record.levelno == logging.INFO
+def create_log_file() -> Path:
+    LOG_DIR.mkdir(parents=True, exist_ok=True)
+    timestamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+    return LOG_DIR / f"diameter-processor-{timestamp}.log"
 
 
 def main(argv: Sequence[str] | None = None) -> None:
@@ -23,26 +26,16 @@ def main(argv: Sequence[str] | None = None) -> None:
         default=Path("config/config.example.yaml"),
         help="Path to the YAML configuration file.",
     )
-    log_options = parser.add_mutually_exclusive_group()
-    log_options.add_argument(
+    parser.add_argument(
         "--verbose", action="store_true", help="Enable debug logging."
-    )
-    log_options.add_argument(
-        "--info-only",
-        action="store_true",
-        help="Show only INFO-level log messages.",
     )
     args = parser.parse_args(argv)
 
     log_level = logging.DEBUG if args.verbose else logging.INFO
     console_handler = logging.StreamHandler()
     console_handler.setLevel(log_level)
-    file_handler = logging.FileHandler(LOG_FILE, mode="w", encoding="utf-8")
-    file_handler.setLevel(log_level)
-    if args.info_only:
-        console_handler.addFilter(_only_info)
-        file_handler.addFilter(_only_info)
-
+    file_handler = logging.FileHandler(create_log_file(), mode="w", encoding="utf-8")
+    file_handler.setLevel(logging.DEBUG)
     logging.basicConfig(
         level=logging.DEBUG,
         format="%(asctime)s %(levelname)s %(message)s",
