@@ -7,7 +7,7 @@ description: Use when working with raw MQTT frames from the optical-diameter Rus
 
 Use this skill when changing the consumer's frame decoder, MQTT integration, or assumptions about the sensor data. The producer is the separate Rust repository at `/Users/jonathan/Documents/Git/optical-diameter`.
 
-Read [references/producer-contract.md](references/producer-contract.md) for the verified wire format, topic contract, sensor layout, runtime behavior, and source provenance.
+Read [the producer contract](../../../docs/producer-contract.md) for the verified wire format, topic contract, sensor layout, runtime behavior, and source provenance.
 
 ## Integration guardrails
 

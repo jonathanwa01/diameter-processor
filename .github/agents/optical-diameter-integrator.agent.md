@@ -9,7 +9,7 @@ Use this agent for tasks involving sensor-frame decoding, MQTT producer/consumer
 
 Before changing the consumer:
 
-1. Read `.github/skills/optical-diameter-producer/SKILL.md` and its `references/producer-contract.md`.
+1. Read `.github/skills/optical-diameter-producer/SKILL.md` and the canonical [producer contract](../../docs/producer-contract.md).
 2. Keep raw frame decoding, pixel-space measurement, calibration, and MQTT transport separable.
 3. Preserve frame validation and explicit error behavior. Do not turn malformed, saturated, or ambiguous frames into a valid diameter.
 4. Treat the current development network, QoS 0 stream, and 10 fps publication cadence as implementation facts, not durability, production deployment, or performance guarantees.
