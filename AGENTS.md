@@ -100,14 +100,14 @@ This is an MQTT subscriber/publisher scaffold, NOT a validated diameter-measurem
 
     src/utils.py also defines PeakMeasurement and measure_peak_width(pixels) for
     offline analysis of viewer-captured pixel records; this is separate from the
-    TCD2 MQTT frame decoder.
+    MQTT pixel-reading decoder.
 
-    The pixel calculation validates and decodes a TCD2 frame, detects one contiguous
+    The pixel calculation validates and decodes a producer pixel reading, detects one contiguous
     shadow, and interpolates its edges. The separate millimeter calculation applies
     the configured object-plane scale. This algorithm still requires validation
     against reference measurements before being relied on.
 
-    MQTT subscription and publication use QoS 1 in the inspected client.
+    MQTT subscription uses QoS 0 and publication uses QoS 1 in the inspected client.
 
     The transform runs synchronously inside the message callback.
 
@@ -115,7 +115,7 @@ This is an MQTT subscriber/publisher scaffold, NOT a validated diameter-measurem
 
     Publish return codes are checked; do not equate this with an end-to-end durability guarantee.
 
-    config/config.example.yaml uses localhost:1883, keepalive_seconds: 60, client_id: diameter-processor, input topic sensors/raw, and output topic sensors/diameter. These are example settings, not a confirmed production contract.
+    config/config.dev.yaml uses localhost:1883, keepalive_seconds: 60, client_id: diameter-processor, input topic optical-diameter/sensor/pixels, and output topic sensors/diameter.
 
     Authentication is documented through MQTT_USERNAME and MQTT_PASSWORD, supplied together through the environment. Real config/config.yaml is documented as git-ignored.
 

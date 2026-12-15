@@ -5,7 +5,7 @@ mqtt:
   client_id: diameter-processor
 
 topics:
-  input: optical-diameter/frame
+  input: optical-diameter/sensor/pixels
   output: sensors/diameter
 
 measurement:

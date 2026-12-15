@@ -7,15 +7,12 @@ from numpy.typing import NDArray
 
 from src.errors import MeasurementError, WrongFormatError
 
-FRAME_MAGIC = b"TCD2"
-OUTPUT_COUNT = 3694
-PIXEL_START = 32
 PIXEL_COUNT = 3648
 ADC_MAX = 4095
-HEADER = struct.Struct("<7IH")
-OUTPUTS = struct.Struct(f"<{OUTPUT_COUNT}H")
-FRAME_DATA_OFFSET = len(FRAME_MAGIC) + HEADER.size
-FRAME_LENGTH = FRAME_DATA_OFFSET + OUTPUTS.size
+PIXEL_HEADER = struct.Struct("<IQI")
+PIXELS = struct.Struct(f"<{PIXEL_COUNT}H")
+PIXEL_DATA_OFFSET = PIXEL_HEADER.size
+PIXEL_PAYLOAD_LENGTH = PIXEL_DATA_OFFSET + PIXELS.size
 
 logger = logging.getLogger(__name__)
 
@@ -31,68 +28,48 @@ class PeakMeasurement:
 
 
 @dataclass(frozen=True)
-class Tcd2Frame:
-    frames: int
-    unpublished: int
-    implausible: int
-    late: int
-    overruns: int
-    starts: int
+class PixelReading:
+    sequence: int
+    uptime_us: int
     exposure_us: int
     pixels: NDArray[np.uint16]
 
 
-def decode_tcd2_frame(raw_payload: bytes | bytearray) -> Tcd2Frame:
-    """Validate and decode active pixels and metadata from one TCD2 frame.
+def decode_pixel_reading(raw_payload: bytes | bytearray) -> PixelReading:
+    """Validate and decode one producer pixel reading.
 
     Args:
-        raw_payload: A bytes or bytearray object containing the raw TCD2 frame data.
+        raw_payload: A bytes or bytearray object containing a producer pixel reading.
 
     Returns:
-        A Tcd2Frame dataclass containing the decoded metadata and pixel values.
+        A PixelReading dataclass containing the decoded metadata and pixel values.
 
     Raises:
-        WrongFormatError: If the frame is not the expected length, does not start with
-            the correct magic header, or contains invalid pixel values.
+        WrongFormatError: If the reading is not the expected length or contains
+            invalid pixel values.
     """
-    if len(raw_payload) != FRAME_LENGTH:
-        raise WrongFormatError(f"TCD2 frame must be {FRAME_LENGTH} bytes.")
-    if not raw_payload.startswith(FRAME_MAGIC):
-        raise WrongFormatError("TCD2 frame has an invalid magic header.")
-
-    (
-        frames,
-        unpublished,
-        implausible,
-        late,
-        overruns,
-        starts,
-        exposure_us,
-        output_count,
-    ) = HEADER.unpack_from(raw_payload, len(FRAME_MAGIC))
-    if output_count != OUTPUT_COUNT:
-        raise WrongFormatError(f"TCD2 frame must contain {OUTPUT_COUNT} outputs.")
-
-    outputs = np.frombuffer(
-        raw_payload,
-        dtype="<u2",
-        count=OUTPUT_COUNT,
-        offset=FRAME_DATA_OFFSET,
-    )
-    if np.any(outputs > ADC_MAX):
+    if len(raw_payload) != PIXEL_PAYLOAD_LENGTH:
         raise WrongFormatError(
-            f"TCD2 frame contains an ADC code greater than {ADC_MAX}."
+            f"Pixel reading must be {PIXEL_PAYLOAD_LENGTH} bytes."
         )
 
-    return Tcd2Frame(
-        frames=frames,
-        unpublished=unpublished,
-        implausible=implausible,
-        late=late,
-        overruns=overruns,
-        starts=starts,
+    sequence, uptime_us, exposure_us = PIXEL_HEADER.unpack_from(raw_payload)
+    pixels = np.frombuffer(
+        raw_payload,
+        dtype="<u2",
+        count=PIXEL_COUNT,
+        offset=PIXEL_DATA_OFFSET,
+    )
+    if np.any(pixels > ADC_MAX):
+        raise WrongFormatError(
+            f"Pixel reading contains an ADC code greater than {ADC_MAX}."
+        )
+
+    return PixelReading(
+        sequence=sequence,
+        uptime_us=uptime_us,
         exposure_us=exposure_us,
-        pixels=outputs[PIXEL_START : PIXEL_START + PIXEL_COUNT],
+        pixels=pixels,
     )
 
 
@@ -236,9 +213,9 @@ def _edge_position(
 
 
 def calculate_diameter_pixels(raw_payload: bytes | bytearray) -> float:
-    """Decode one TCD2 frame and return its shadow width in pixels."""
-    pixels = decode_tcd2_frame(raw_payload).pixels
-    logger.debug("Decoded %d active pixels from TCD2 frame.", pixels.size)
+    """Decode one producer reading and return its shadow width in pixels."""
+    pixels = decode_pixel_reading(raw_payload).pixels
+    logger.debug("Decoded %d active pixels from producer reading.", pixels.size)
 
     split = _otsu_threshold(pixels)
     logger.debug("Computed Otsu threshold: %d", split)

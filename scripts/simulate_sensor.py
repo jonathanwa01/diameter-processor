@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Publish synthetic TCD2 sensor frames over MQTT."""
+"""Publish synthetic sensor pixel readings over MQTT."""
 
 import argparse
 import logging
@@ -21,18 +21,15 @@ if __package__ in (None, ""):
 
 from src.utils import (
     ADC_MAX,
-    FRAME_MAGIC,
-    HEADER,
-    OUTPUT_COUNT,
     PIXEL_COUNT,
-    PIXEL_START,
+    PIXEL_HEADER,
+    PIXEL_PAYLOAD_LENGTH,
 )
 
-DEFAULT_TOPIC = "optical-diameter/frame"
+DEFAULT_TOPIC = "optical-diameter/sensor/pixels"
 DEFAULT_EXPOSURE_US = 100
 BASELINE_ADC = 1850
 PEAK_ADC = 3690
-DARK_REFERENCE_ADC = 3690
 DEFAULT_NOISE_STDDEV = 20
 DEFAULT_CENTER_JITTER_PIXELS = 20
 DEFAULT_PEAK_ADC_JITTER = 100
@@ -40,8 +37,8 @@ DEFAULT_PEAK_WIDTH_JITTER_PIXELS = 10
 logger = logging.getLogger(__name__)
 
 
-def make_synthetic_frame(
-    frame_number: int,
+def make_synthetic_reading(
+    sequence: int,
     *,
     center_pixel: float = PIXEL_COUNT / 2,
     peak_width_pixels: float = 100,
@@ -53,10 +50,10 @@ def make_synthetic_frame(
     exposure_us: int = DEFAULT_EXPOSURE_US,
     rng: np.random.Generator | None = None,
 ) -> bytes:
-    """Build one noisy TCD2 frame with a sharp-edged peak and configurable variation.
+    """Build one noisy producer pixel reading with a sharp-edged peak.
 
     Args:
-        frame_number: The frame number to encode in the header.
+        sequence: The message sequence to encode in the header.
         center_pixel: The center of the peak in 1-based sensor pixels.
         peak_width_pixels: The width of the rectangular peak in pixels.
         peak_adc: The peak ADC value of the rectangular peak.
@@ -68,10 +65,10 @@ def make_synthetic_frame(
         rng: An optional numpy random number generator for reproducibility.
 
     Returns:
-        A bytes object containing the synthetic TCD2 frame.
+        A bytes object containing the synthetic pixel reading.
     """
-    if not 0 <= frame_number <= 0xFFFFFFFF:
-        raise ValueError("frame_number must fit in an unsigned 32-bit integer.")
+    if not 0 <= sequence <= 0xFFFFFFFF:
+        raise ValueError("sequence must fit in an unsigned 32-bit integer.")
     if not math.isfinite(center_pixel) or not 1 <= center_pixel <= PIXEL_COUNT:
         raise ValueError(f"center_pixel must be between 1 and {PIXEL_COUNT}.")
     if not math.isfinite(peak_width_pixels) or peak_width_pixels <= 0:
@@ -123,30 +120,25 @@ def make_synthetic_frame(
         peak += generator.normal(0, noise_stddev, PIXEL_COUNT)
     pixels = np.clip(np.rint(peak), 0, ADC_MAX).astype("<u2")
 
-    outputs = np.full(OUTPUT_COUNT, BASELINE_ADC, dtype="<u2")
-    outputs[16:29] = DARK_REFERENCE_ADC
-    outputs[PIXEL_START : PIXEL_START + PIXEL_COUNT] = pixels
-    header = HEADER.pack(
-        frame_number,
-        0,
-        0,
-        0,
-        0,
-        1,
+    header = PIXEL_HEADER.pack(
+        sequence,
+        sequence * 100_000,
         exposure_us,
-        OUTPUT_COUNT,
     )
-    return FRAME_MAGIC + header + outputs.tobytes()
+    payload = header + pixels.tobytes()
+    if len(payload) != PIXEL_PAYLOAD_LENGTH:
+        raise AssertionError("Synthetic pixel reading has an invalid length.")
+    return payload
 
 
 def _arguments() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Publish synthetic TCD2 frames to an MQTT broker."
+        description="Publish synthetic sensor pixel readings to an MQTT broker."
     )
     parser.add_argument("--host", default="localhost", help="MQTT broker host")
     parser.add_argument("--port", type=int, default=1883, help="MQTT broker port")
     parser.add_argument(
-        "--topic", default=DEFAULT_TOPIC, help="frame topic (default: %(default)s)"
+        "--topic", default=DEFAULT_TOPIC, help="pixel topic (default: %(default)s)"
     )
     parser.add_argument(
         "--rate",
@@ -211,8 +203,8 @@ def _arguments() -> argparse.Namespace:
     if args.frames < 0:
         parser.error("--frames must be zero or greater.")
     try:
-        # Validate that the synthetic frame parameters are valid by generating one frame.
-        make_synthetic_frame(
+        # Validate that the synthetic reading parameters are valid before publishing.
+        make_synthetic_reading(
             1,
             center_pixel=args.peak_center,
             peak_width_pixels=args.peak_width,
@@ -288,9 +280,9 @@ def main() -> int:
                 next_publish_at += interval
                 time.sleep(max(0, next_publish_at - time.monotonic()))
 
-            frame_number = (published_count % 0xFFFFFFFF) + 1
-            payload = make_synthetic_frame(
-                frame_number,
+            sequence = (published_count % 0xFFFFFFFF) + 1
+            payload = make_synthetic_reading(
+                sequence,
                 center_pixel=args.peak_center,
                 peak_width_pixels=args.peak_width,
                 center_jitter_pixels=args.peak_center_jitter,
@@ -308,8 +300,8 @@ def main() -> int:
 
             published_count += 1
             logger.info(
-                "Published frame %d (%d bytes) to %s",
-                frame_number,
+                "Published reading %d (%d bytes) to %s",
+                sequence,
                 len(payload),
                 args.topic,
             )

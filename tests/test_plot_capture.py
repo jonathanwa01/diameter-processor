@@ -1,6 +1,16 @@
 import unittest
 
-from scripts.plot_capture import exposure_payload
+from scripts.plot_capture import exposure_payload, parse_diameter_payload
+
+
+class DiameterPayloadTests(unittest.TestCase):
+    def test_parses_ascii_diameter(self):
+        self.assertEqual(parse_diameter_payload(b"1.2345"), 1.2345)
+
+    def test_rejects_invalid_diameter_payloads(self):
+        for payload in (b"", b"not-a-number", b"nan", b"inf", b"\xff"):
+            with self.subTest(payload=payload), self.assertRaises(ValueError):
+                parse_diameter_payload(payload)
 
 
 class ExposurePayloadTests(unittest.TestCase):

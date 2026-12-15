@@ -1,4 +1,28 @@
 services:
+  mosquitto:
+    image: eclipse-mosquitto:2
+    ports:
+      - "${MQTT_BIND_ADDRESS:-0.0.0.0}:1883:1883"
+    volumes:
+      - ./docker/mosquitto-local.conf:/mosquitto/config/mosquitto.conf:ro
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "mosquitto_pub",
+          "-h",
+          "127.0.0.1",
+          "-p",
+          "1883",
+          "-t",
+          "healthcheck",
+          "-m",
+          "ok",
+        ]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+
   diameter-processor:
     build: .
     environment:
@@ -6,10 +30,7 @@ services:
       - MQTT_PASSWORD
     volumes:
       - ./config/config.docker.yaml:/app/config/config.docker.yaml:ro
-    networks:
-      - optical-diameter_default
+    depends_on:
+      mosquitto:
+        condition: service_healthy
     restart: unless-stopped
-
-networks:
-  optical-diameter_default:
-    external: true

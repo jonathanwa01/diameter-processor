@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Plot saved pixel captures or view TCD2 sensor frames live over MQTT.
+"""Plot saved pixel captures or view producer readings live over MQTT.
 
 Usage:
   python3 scripts/plot_capture.py [capture.bin] [--frame-index 0] [--save plot.png]
@@ -12,6 +12,7 @@ import logging
 import struct
 import sys
 import threading
+import time
 from collections import deque
 from pathlib import Path
 
@@ -33,16 +34,27 @@ from src.utils import (
     PIXEL_COUNT,
     calculate_diameter_mm,
     calculate_diameter_pixels,
-    decode_tcd2_frame,
+    decode_pixel_reading,
     measure_peak_width,
 )
 
 CAPTURE_HEADER = struct.Struct("<IQI")
 CAPTURE_RECORD_SIZE = CAPTURE_HEADER.size + 2 * PIXEL_COUNT
-LIVE_STATS_TOPIC = "optical-diameter/stats"
+LIVE_HEALTH_TOPIC = "optical-diameter/sensor/health"
 EXPOSURE_SET_TOPIC = "optical-diameter/exposure/set"
 EXPOSURE_RANGE_US = (10, 1_000_000)
 logger = logging.getLogger(__name__)
+
+
+def parse_diameter_payload(payload: bytes) -> float:
+    """Parse an ASCII diameter value published by the processor."""
+    try:
+        diameter_mm = float(payload.decode("ascii").strip())
+    except (UnicodeDecodeError, ValueError) as error:
+        raise ValueError("diameter payload must be an ASCII number") from error
+    if not np.isfinite(diameter_mm):
+        raise ValueError("diameter payload must be finite")
+    return diameter_mm
 
 
 def read_capture(
@@ -95,10 +107,10 @@ def exposure_payload(text: str) -> bytes | None:
 
 
 def run_live(config: AppConfig, history_size: int) -> int:
-    """Plot incoming TCD2 frames and their current diameter estimate."""
+    """Plot incoming pixel readings and their current diameter estimate."""
     incoming_frames: deque[bytes] = deque(maxlen=history_size * 2)
     lock = threading.Lock()
-    latest_stats: bytes | None = None
+    latest_health: bytes | None = None
 
     client = mqtt.Client(
         callback_api_version=CallbackAPIVersion.VERSION2,
@@ -117,7 +129,7 @@ def run_live(config: AppConfig, history_size: int) -> int:
         if reason_code.is_failure:
             logger.error("MQTT connection failed: %s", reason_code)
             return
-        for topic in (config.topics.input, LIVE_STATS_TOPIC):
+        for topic in (config.topics.input, LIVE_HEALTH_TOPIC):
             result, _message_id = connected_client.subscribe(topic, qos=0)
             if result != mqtt.MQTT_ERR_SUCCESS:
                 logger.error("Could not subscribe to topic %s (code %s)", topic, result)
@@ -127,12 +139,12 @@ def run_live(config: AppConfig, history_size: int) -> int:
         _userdata: object,
         message: mqtt.MQTTMessage,
     ) -> None:
-        nonlocal latest_stats
+        nonlocal latest_health
         with lock:
             if message.topic == config.topics.input:
                 incoming_frames.append(bytes(message.payload))
-            elif message.topic == LIVE_STATS_TOPIC:
-                latest_stats = bytes(message.payload)
+            elif message.topic == LIVE_HEALTH_TOPIC:
+                latest_health = bytes(message.payload)
 
     client.on_connect = on_connect
     client.on_message = on_message
@@ -231,19 +243,19 @@ def run_live(config: AppConfig, history_size: int) -> int:
             with lock:
                 pending_frames = list(incoming_frames)
                 incoming_frames.clear()
-                new_stats = latest_stats
-                latest_stats = None
+                new_health = latest_health
+                latest_health = None
 
             for payload in pending_frames:
                 try:
-                    frame = decode_tcd2_frame(payload)
+                    frame = decode_pixel_reading(payload)
                 except WrongFormatError as error:
                     logger.warning("Ignoring invalid frame from MQTT: %s", error)
                     continue
                 history.append(frame.pixels.copy())
                 profile_line.set_ydata(frame.pixels)
                 profile_axes.set_title(
-                    f"Capture {frame.frames} · exposure {frame.exposure_us} µs"
+                    f"Reading {frame.sequence} · exposure {frame.exposure_us} µs"
                 )
                 try:
                     peak_measurement = measure_peak_width(frame.pixels)
@@ -309,30 +321,117 @@ def run_live(config: AppConfig, history_size: int) -> int:
                         "Recent delivered frames (oldest at bottom)"
                     )
 
-            if new_stats is not None:
+            if new_health is not None:
                 try:
-                    stats = json.loads(new_stats)
-                    if not isinstance(stats, dict):
-                        raise ValueError("stats payload must be a JSON object")
+                    health = json.loads(new_health)
+                    if not isinstance(health, dict):
+                        raise ValueError("health payload must be a JSON object")
                 except (UnicodeDecodeError, ValueError) as error:
-                    logger.warning("Ignoring invalid producer stats: %s", error)
+                    logger.warning("Ignoring invalid producer health: %s", error)
                 else:
-                    counters = (
-                        "frames",
-                        "unpublished",
-                        "implausible",
-                        "late",
+                    fields = (
+                        "uptime_s",
+                        "readings",
+                        "rejected",
                         "overruns",
-                        "starts",
+                        "restarts",
                     )
                     health_text.set_text(
-                        "Producer stats: "
+                        "Producer health: "
                         + " · ".join(
-                            f"{key} {stats[key]}" for key in counters if key in stats
+                            f"{key} {health[key]}" for key in fields if key in health
                         )
                     )
 
-            if pending_frames or new_stats is not None:
+            if pending_frames or new_health is not None:
+                figure.canvas.draw_idle()
+            plt.pause(0.02)
+    finally:
+        client.loop_stop()
+        client.disconnect()
+    return 0
+
+
+def run_live_output(config: AppConfig, history_size: int) -> int:
+    """Plot diameter measurements published by the processor over MQTT."""
+    measurements: deque[tuple[float, float]] = deque(maxlen=history_size)
+    lock = threading.Lock()
+
+    client = mqtt.Client(
+        callback_api_version=CallbackAPIVersion.VERSION2,
+        client_id=f"{config.mqtt.client_id}-output-plotter",
+    )
+    if config.mqtt.username is not None and config.mqtt.password is not None:
+        client.username_pw_set(config.mqtt.username, config.mqtt.password)
+
+    def on_connect(
+        connected_client: mqtt.Client,
+        _userdata: object,
+        _flags: object,
+        reason_code: ReasonCode,
+        _properties: Properties | None,
+    ) -> None:
+        if reason_code.is_failure:
+            logger.error("MQTT connection failed: %s", reason_code)
+            return
+        result, _message_id = connected_client.subscribe(config.topics.output, qos=0)
+        if result != mqtt.MQTT_ERR_SUCCESS:
+            logger.error(
+                "Could not subscribe to topic %s (code %s)",
+                config.topics.output,
+                result,
+            )
+
+    def on_message(
+        _client: mqtt.Client,
+        _userdata: object,
+        message: mqtt.MQTTMessage,
+    ) -> None:
+        try:
+            diameter_mm = parse_diameter_payload(bytes(message.payload))
+        except ValueError as error:
+            logger.warning("Ignoring invalid diameter from MQTT: %s", error)
+            return
+        with lock:
+            measurements.append((time.monotonic(), diameter_mm))
+
+    client.on_connect = on_connect
+    client.on_message = on_message
+    client.connect(
+        config.mqtt.host,
+        config.mqtt.port,
+        config.mqtt.keepalive_seconds,
+    )
+    client.loop_start()
+
+    try:
+        plt.ion()
+        figure, axes = plt.subplots(figsize=(12, 6), layout="constrained")
+        (diameter_line,) = axes.plot([], [], color="tab:blue", linewidth=1.5)
+        axes.set(
+            xlabel="Elapsed time (s)",
+            ylabel="Diameter (mm)",
+            title=f"Waiting for measurements on {config.topics.output}",
+        )
+        axes.grid(True, alpha=0.25)
+        status_text = figure.text(0.02, 0.94, "Measurements: waiting")
+        started_at = time.monotonic()
+
+        while plt.fignum_exists(figure.number):
+            with lock:
+                pending = list(measurements)
+
+            if pending:
+                elapsed_s = np.array([timestamp - started_at for timestamp, _ in pending])
+                diameters_mm = np.array([diameter for _, diameter in pending])
+                diameter_line.set_data(elapsed_s, diameters_mm)
+                axes.relim()
+                axes.autoscale_view()
+                axes.set_title(f"Live diameter: {config.topics.output}")
+                status_text.set_text(
+                    f"Measurements: {len(diameters_mm)} · latest: "
+                    f"{diameters_mm[-1]:.4f} mm"
+                )
                 figure.canvas.draw_idle()
             plt.pause(0.02)
     finally:
@@ -355,27 +454,33 @@ def time_edges(elapsed_s: np.ndarray) -> np.ndarray:
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Plot saved pixel captures or view TCD2 sensor frames live over MQTT"
+        description="Plot saved captures, raw sensor frames, or processed diameter output"
     )
     parser.add_argument("capture", nargs="?", type=Path, help="saved capture file")
-    parser.add_argument(
+    mode_group = parser.add_mutually_exclusive_group()
+    mode_group.add_argument(
         "--live",
         action="store_true",
         help=(
-            "subscribe to the configured MQTT input topic and plot incoming TCD2 frames"
+            "subscribe to the configured MQTT input topic and plot incoming pixel readings"
         ),
+    )
+    mode_group.add_argument(
+        "--live-output",
+        action="store_true",
+        help="subscribe to the configured MQTT output topic and plot diameter values",
     )
     parser.add_argument(
         "--config",
         type=Path,
-        default=Path("config/config.yaml"),
+        default=Path("config/config.docker.yaml"),
         help="MQTT and calibration config for live mode",
     )
     parser.add_argument(
         "--history",
         type=int,
         default=100,
-        help="number of recent frames shown in the live heatmap (default: 100)",
+        help="number of recent live samples shown (default: 100)",
     )
     parser.add_argument(
         "--save", type=Path, help="also save the plot to this image file"
@@ -388,13 +493,16 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    if args.live:
+    if args.live or args.live_output:
         if args.capture is not None or args.save is not None or args.frame_index != 0:
-            parser.error("--live cannot be combined with capture-mode arguments")
+            parser.error("live modes cannot be combined with capture-mode arguments")
         if args.history < 1:
             parser.error("--history must be at least 1")
         logging.basicConfig(level=logging.INFO)
-        return run_live(load_config(args.config), args.history)
+        config = load_config(args.config)
+        if args.live_output:
+            return run_live_output(config, args.history)
+        return run_live(config, args.history)
 
     args.capture = args.capture or Path("data/capture.bin")
     sequences, elapsed_s, exposures_us, pixels, capture_data = read_capture(
